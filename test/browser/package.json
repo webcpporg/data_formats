@@ -1,0 +1,12 @@
+{
+  "name": "webcpp-cbor-browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Compare the WebCPP CBOR module and JavaScript codecs in Node, Chrome and Firefox.",
+  "devDependencies": {
+    "cborg": "7.0.1",
+    "cbor-x": "1.6.9",
+    "playwright": "1.59.0"
+  }
+}

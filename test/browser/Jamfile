@@ -1,0 +1,33 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+webcpp.targets emscripten ;
+webcpp.original node ;
+
+# Each host runs the complete CBOR acceptance program before exercising
+# the event cursor and writer in the same module.
+.requirements = <library>/webcpp/data_formats//cbor_wire <variant>release
+    <linkflags>-sMODULARIZE=1 <linkflags>-sEXPORT_ES6=1 <linkflags>-sENVIRONMENT=web,node
+    <linkflags>-sINVOKE_RUN=0 <linkflags>-sALLOW_MEMORY_GROWTH=1
+    <linkflags>-sEXPORTED_FUNCTIONS=_main,_malloc,_free
+    <linkflags>-sEXPORTED_RUNTIME_METHODS=HEAPU8 <linkflags>-sSTACK_SIZE=1048576
+    <dependency>compare.mjs <webcpp-drive-timeout>180 ;
+
+.drives = ;
+for local engine in node chrome firefox
+{
+    webcpp.drive roundtrip_$(engine) : ../cbor/acceptance_test.cpp browser.cpp
+        : $(.requirements) <exception-handling>on
+        : run.mjs : $(engine) on : emscripten ;
+    webcpp.drive roundtrip_$(engine)_no_exceptions : ../cbor/acceptance_test.cpp browser.cpp
+        : $(.requirements) <exception-handling>off
+        : run.mjs : $(engine) off : emscripten ;
+    .drives += roundtrip_$(engine) roundtrip_$(engine)_no_exceptions ;
+}
+
+webcpp.lane browser : $(.drives) : emscripten ;
