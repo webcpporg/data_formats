@@ -16,7 +16,7 @@
 * Added CBOR verification and fuzz commands with Boost.Charconv support for JSON bridges and browser checks in Node, Chromium and Firefox.
 * Added Wire bindings for described records and optional Codecs adapters for complete value conversions.
 * Added MongoDB Extended JSON input and Decimal128 text conversion for BSON and rejected nonzero real numbers that rounded to zero.
-* Added six examples and tested recognizer state, ownership, numbers, fragmentation and unchanged buffers on output refusal across all formats.
+* Added six examples, shortened the guide title to fit the site and tested recognizer state, ownership, numbers, fragmentation and unchanged buffers on output refusal across all formats.
 * Fixed deferred output in CBOR, MessagePack, UBJSON and CSV, protected bounded MessagePack and UBJSON writes and rejected malformed BSON scopes before writing.
 * Improved checks for destination reuse, serializer buffers, index contents, complete traversals and encoded bytes, and fixed CBOR index reuse timing and reporting.
 * Fixed CSV header storage construction when a checked MSVC iterator allocation failed after a successful probe.

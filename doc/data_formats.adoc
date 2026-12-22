@@ -4,7 +4,7 @@
 // accompanying file LICENSE_1_0.txt or copy at
 // https://www.boost.org/LICENSE_1_0.txt)
 
-= data_formats: Read and write six data formats in {cpp}
+= data_formats: Read and write six formats in {cpp}
 :toc: left
 :toclevels: 2
 :idprefix:
