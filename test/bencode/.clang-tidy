@@ -20,7 +20,7 @@
 #
 # readability-function-cognitive-complexity.IgnoreMacros measures the test's
 # own control flow, not the conditional operator inside every BOOST_TEST of
-# Boost.LightweightTest, as libs/cbor/test does.
+# Boost.LightweightTest, as the CBOR tests do.
 ---
 InheritParentConfig: true
 Checks: >

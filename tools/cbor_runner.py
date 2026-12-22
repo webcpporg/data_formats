@@ -73,12 +73,12 @@ def build_command(args: argparse.Namespace, flags: list[str], source: Path, exe:
         command.append(str(TESTS / "allocation_support/hooks.cpp"))
     if source.stem in {"boost_json_test", "document_test", "corpus_test", "fuzz_dom"}:
         command.append(str(args.webcpp / "tools/boost_json.cpp"))
-    if source.stem in {"document_test", "corpus_test", "fuzz_dom"}:
+        # Boost.JSON 1.93 uses Boost.Charconv for floating-point conversion.
         root = args.boost / "libs/charconv/src"
         if not root.is_dir():
             root = args.webcpp / ".local/boost-source/libs/charconv/src"
         if not root.is_dir():
-            raise SystemExit("The document bridge needs Boost.Charconv sources under --boost "
+            raise SystemExit("The Boost.JSON bridge needs Boost.Charconv sources under --boost "
                              "or .local/boost-source")
         command += ["-DBOOST_CHARCONV_SOURCE=1", str(root / "from_chars.cpp"),
                     str(root / "to_chars.cpp")]

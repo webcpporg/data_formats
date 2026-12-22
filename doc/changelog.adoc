@@ -13,7 +13,7 @@
 
 // tag::unreleased[]
 * Added Bencode, CBOR, MessagePack, BSON, UBJSON and CSV with separate headers and targets, incremental parsing, cursors, borrowed views, validating encoders and pull serialization.
-* Added CBOR verification and fuzz commands and ran browser checks with Node, Chromium and Firefox.
+* Added CBOR verification and fuzz commands with Boost.Charconv support for JSON bridges and browser checks in Node, Chromium and Firefox.
 * Added Wire bindings for described records and optional Codecs adapters for complete value conversions.
 * Added MongoDB Extended JSON input and Decimal128 text conversion for BSON and rejected nonzero real numbers that rounded to zero.
 * Added six examples and tested recognizer state, ownership, numbers, fragmentation and unchanged buffers on output refusal across all formats.
