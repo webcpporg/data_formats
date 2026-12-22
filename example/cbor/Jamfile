@@ -1,0 +1,18 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//cbor ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+webcpp.example-named cbor_inspect : inspect.cpp ;
+webcpp.example-named cbor_events : events.cpp ;
+webcpp.example-named cbor_codecs : codecs.cpp : <library>/webcpp/data_formats//cbor_boost_json ;
+webcpp.example-named cbor_wire : wire.cpp :
+    <library>/webcpp/data_formats//cbor_wire <library>/webcpp/data_formats//cbor_codecs ;
+webcpp.example-named cbor_recovery : recovery.cpp :
+    <library>/webcpp/data_formats//cbor_wire <library>/webcpp/data_formats//cbor_codecs ;
+webcpp.example-named cbor_chunks : chunks.cpp ;

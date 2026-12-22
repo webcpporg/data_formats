@@ -1,0 +1,93 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-extended-json]
+== Decimal128 text and Extended JSON input
+
+[#bson-decimal-text]
+=== Exact decimal values
+
+Include `<webcpp/data_formats/bson/decimal128_text.hpp>` with the native
+`/webcpp/data_formats//bson` target. The binary API keeps all 16 bytes
+of a `decimal128`. The two text operations follow the
+https://specifications.readthedocs.io/en/latest/bson-decimal128/decimal128/[MongoDB Decimal128 specification].
+
+* `parse_decimal128(text)` reads one signed or unsigned decimal numeral
+  with an optional point and exponent. It also accepts `NaN`, `Inf` and
+  `Infinity` with an optional sign and any letter case. It uses fixed
+  storage and performs no binary floating-point conversion.
+* The result contains the BID bytes or `invalid_decimal128_text`. Whitespace,
+  malformed text, overflow and any need for inexact rounding are errors.
+  Up to 34 significant digits and a stored exponent from -6176 to 6111
+  are available. Moving trailing zeros between coefficient and exponent
+  is permitted when exact. Zero keeps its sign and clamps the exponent.
+* `format_decimal128(value)` returns a canonical string. It keeps trailing
+  zeros and signed zero for finite canonical values. All NaNs become
+  `NaN` and noncanonical finite coefficients become zero. Use the binary
+  API when the exact NaN payload or original noncanonical bits matter.
+
+[#bson-extended-json-input]
+=== Writing a BSON document from text
+
+Include `<webcpp/data_formats/bson/extended_json.hpp>` and select
+`/webcpp/data_formats//bson_extended_json`. This optional adapter uses
+Boost.JSON, Boost.Charconv and Codecs. Native BSON and Wire remain
+independent of the adapter. For application records, see
+<<bson-codecs,complete conversions with Codecs>>.
+
+Pass a fresh BSON encoder and a borrowed UTF-8 string to
+`+bson::adapters::write(out, bson::extended_json{text})+`. Keep the text alive
+through the call. Success means the encoder has finished one root document.
+The adapter applies the
+https://specifications.readthedocs.io/en/latest/extended-json/extended-json/[Extended JSON v2]
+wrapper rules to nested values. The root must be an object. A dollar-prefixed
+name at the root remains a field name. A nested wrapper must have exactly
+the required keys and value types in any order. Unknown dollar-prefixed
+names and DBRef fields remain ordinary document members.
+
+[cols="2,3",options="header"]
+|===
+|Input |BSON result
+|Canonical number wrappers |Explicit int32, int64, double or exact Decimal128
+|Relaxed numbers |Smallest fitting signed integer, or double for a fractional or exponent spelling
+|Object ID, UUID, binary |Checked hexadecimal digits or padded Base64 with a one- or two-digit hexadecimal subtype. UUID uses subtype 4.
+|Date and timestamp |Signed milliseconds, or unsigned 32-bit seconds and increment
+|Regular expression |Pattern and sorted options. Repeated options fail the encoder check.
+|JavaScript, optionally with scope |Code, or code and a nested BSON document
+|Symbol, DBPointer, undefined, min key and max key |Their respective BSON element types
+|===
+
+A relaxed date needs a calendar date, a time with seconds and at most
+three fractional digits, and either `Z` or a signed hour and minute offset.
+Unwrapped integers outside int64 fail with `integer_overflow` to avoid
+silently losing precision. Use explicit number wrappers to preserve widths.
+A relaxed real number that overflows or rounds from a nonzero value to
+zero returns `invalid_extended_json` before the first write. For example,
+`1e-9999` fails, `5e-324` rounds to the least positive binary64 subnormal
+and `-0e-9999` keeps the minus sign. The same range check applies to
+finite `$numberDouble` spellings. A wrapper error can leave a written prefix.
+Legacy wrapper spellings are outside this adapter's contract.
+
+[#bson-extended-json-errors]
+=== Storage and failure
+
+Boost.JSON builds a temporary tree so wrapper keys can arrive in any order.
+Syntax errors and duplicate names after unescaping are detected before the
+first write. The adapter decodes Base64 in the temporary string itself.
+It keeps the first 16 traversal frames inline and uses the default memory
+resource for deeper traversal. JSON nesting is limited to 200 containers,
+including wrappers. The encoder separately enforces its BSON limits,
+including the default depth of 128.
+
+The result carries a Boost.System error code. Malformed JSON and invalid
+wrappers report `invalid_extended_json`. Decimal errors, duplicate names,
+depth limits, encoder errors and sink errors retain their own codes.
+An existing encoder failure takes precedence. An adapter error may leave
+a partial BSON document in the sink. Discard those bytes and reset the
+encoder before reuse. Reset keeps the sink at its current position.
+Temporary tree and string allocations may propagate an allocation exception
+when exceptions are enabled. They require available memory in a build
+without exceptions.

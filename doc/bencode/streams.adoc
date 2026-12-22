@@ -1,0 +1,197 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bencode-events]
+== Process a fragmented value
+
+`basic_parser<Handler>` owns a handler and reads one root. It knows the length
+of a byte string or key as soon as it accepts the colon. It can pass the
+available payload directly to the handler, remember how many bytes remain
+and resume in a later buffer. Only the length prefix needs a delimiter scan.
+
+The receiver below accepts one byte string. The last buffer also contains
+three bytes belonging to the next message. The input buffers may be discarded
+after each write. The handler uses each slice before its callback returns.
+
+[source,cpp]
+----
+include::{examples}/bencode/events.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/events.expected[]
+----
+
+The first argument to `write_some` indicates whether further input may
+arrive. Pass false at end of input, including on a final empty write if needed.
+The return value counts only bytes consumed in this call. Preserve any suffix.
+A nonfinal empty write can leave a partial root pending. A final incomplete
+root reports an error. For a single-document protocol require both
+`done()` and consumption of the entire message.
+
+[#bencode-callbacks]
+=== Handler contract
+
+All callbacks return `bool` and take a final `boost::system::error_code&`.
+Return true with a clear code to continue. A false return or an error code
+terminates the parse. A false return with a clear code yields `handler_error`.
+Callback effects may already be visible. Callbacks must never reenter or reset
+the parser. A failed parser consumes no further bytes until `reset()`.
+An explicit `fail(ec)` replaces the stored failure. Reset retains the handler
+and reusable frame capacity. Clear application counters at document begin.
+
+[cols="2,3",options="header"]
+|===
+|Callbacks |Arguments before the error code
+|`on_document_begin`, `on_document_end` |None
+|`on_array_begin`, `on_dictionary_begin` |None
+|`on_array_end`, `on_dictionary_end` |Completed element count or pair count
+|`on_bytes_size`, `on_key_size` |Declared byte count. These callbacks are optional.
+|`on_bytes_part`, `on_bytes`, `on_key_part`, `on_key` |A `byte_view` fragment and cumulative payload byte count
+|`on_integer_part`, `on_big_integer` |A decimal `std::string_view` fragment and cumulative character count
+|`on_int64`, `on_uint64` |Converted integer followed by the last decimal fragment and cumulative count
+|===
+
+A final callback carries only the remaining fragment. A zero-length byte
+string still completes. An integer's final fragment may be empty if the
+terminator arrives alone. The count includes a minus sign and excludes the
+wire markers. A representable signed value uses `on_int64`, a larger
+representable unsigned value uses `on_uint64`, and other magnitudes use
+`on_big_integer`. To preserve the spelling, retain every part and the final
+fragment. A machine-width projection is optional for the consumer.
+
+The five static limits in the example combine with the caller's runtime
+budgets. The digit limit excludes the sign. For fixed nesting storage pass
+a `parser_workspace` before the options and retain its frames across resets.
+A handler owns any additional storage it requires.
+
+The structural parser reports keys in wire order. A custom handler accepting
+objects must check their order and uniqueness if canonical input is required.
+A successful structural parse alone cannot establish that property.
+Strict indexed reads and complete typed reads perform those checks.
+For a stable buffer, `read_all` accepts a callable receiving an `event` with
+byte positions. It checks key ordering as it reads. The callable returns
+`result<flow>` to continue or stop. Its borrowed data expires on return.
+
+[#bencode-cursor]
+== Pull events from a complete buffer
+
+When a whole message is already in memory, `cursor` hands out the events of
+`read_all` one at a time instead of calling a receiver. The caller decides
+when to advance, can skip a value it does not need and can stop at any
+event. The example walks a query and its reply stored back to back, reads two
+byte strings and skips the other values.
+
+[source,cpp]
+----
+include::{examples}/bencode/cursor.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/cursor.expected[]
+----
+
+The constructor reads up to the first event, so `current()` is valid unless
+`done()` is already true. `next(ec)` advances by one event. `skip(ec)` on
+`document_begin`, `integer_begin`, `bytes_begin`, `array_begin` or
+`dictionary_begin` consumes every event through the matching end event and
+leaves the cursor after it. On any other event it is `next(ec)`, so skipping
+a key leaves its value current. A skipped value is still read in full and
+checked. `depth()` counts the containers that enclose the current event, and
+`parent()` names the innermost one.
+
+The events, their order, their offsets and every diagnostic are those of
+`read_all` with the same options: `document_begin`, the events of the root,
+then `document_end`. Offsets are absolute in the cursor input. Payload spans
+borrow that input, so they stay valid after the cursor advances, as long as
+the input stays alive and unchanged. The event returned by `current()` is
+valid until the next call of `next` or `skip`.
+
+[cols="1,3",options="header"]
+|===
+|Framing |Behavior
+|`cursor_mode::single` with `framing::document` |One root that ends the input. Bytes after `document_end` fail with `trailing_data`.
+|`cursor_mode::single` with `framing::prefix` |One root. The cursor ends after it and `consumed()` gives the size of the root. The suffix is left unread.
+|`cursor_mode::sequence` |Zero or more roots back to back until the input ends. Each root has its own budgets and its own `document_begin` and `document_end`.
+|===
+
+Normal exhaustion makes `done()` true with a clear error code. A failure also
+makes `done()` true and is sticky: every later `next` or `skip` reports the
+same code, and `failure()` keeps the diagnostic with its absolute offset. A
+stable buffer cannot be extended, so a truncated root fails with
+`incomplete_document` or `incomplete_string` instead of ending normally. An
+empty input in single mode delivers `document_begin` and then fails with
+`incomplete_document`. In sequence mode it is an empty sequence.
+
+A cursor uses no dynamic memory. `cursor` keeps 64 nesting slots inside the
+object, like `read_all`. `basic_cursor<N>` keeps N slots, and a constructor
+taking a `parser_workspace` uses caller frames instead. Deeper input fails
+with `workspace_exhausted`. The cursor refers to its own slots, so it can be
+neither copied nor moved. Construct it where it is used.
+
+The cursor steps the same reader as `read_all`, `validate_canonical` and the
+index builder. A private resumable step lets that reader return after one
+event, so the grammar, the limits and the key order checks exist once. The
+receiver contracts are unchanged: a `read_all` receiver that returns
+`flow::stop` and a `basic_parser` callback that returns false still fail the
+read, and `basic_parser::fail(ec)` still replaces the stored error.
+
+`cursor` reads input. It is unrelated to `bencode_cursor`, the
+argument-dependent output traversal that `serializer` and `codecs::encode` use to
+write an application value.
+
+[cols="1,2,2",options="header"]
+|===
+|Reader |Input |Who drives
+|`basic_parser<Handler>` |Fragments that may be discarded after each write |The parser calls named callbacks. Keys arrive in wire order without an order check.
+|`read_all` |One stable buffer |The reader calls a receiver for every event and checks key order.
+|`cursor` |One stable buffer, one root or a sequence |The caller pulls each event and can skip values. Key order is checked.
+|`parse_view` |One stable buffer |The index is built in full, then navigated in any order.
+|===
+
+[#bencode-write]
+== Write a DHT query into a caller buffer
+
+A BEP 5 ping has a nested argument dictionary, a binary node identifier, a
+method, a transaction identifier and a message type. This example uses a
+synthetic 20-byte identifier and performs no network operation. It supplies
+enough key space to retain `a` in the outer object and `id` in the inner one.
+
+[source,cpp]
+----
+include::{examples}/bencode/dht.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/dht.expected[]
+----
+
+Submit keys in ascending byte order. The encoder checks their order, balanced
+containers and the transition from each key to its value. Use `integer` for
+machine integers or validated decimal spellings, and `bytes` for raw octets.
+Call `finish()` to check completeness even if no earlier operation failed.
+
+The encoder saves the key of each open object to check the next one. With
+an `encoder_workspace`, as in the example, it requests no memory and reports
+`workspace_exhausted` when the keys do not fit. Otherwise its memory
+resource first serves the first nonempty key. With exceptions enabled, a
+resource that refuses every request yields `allocation_failure` on that key.
+With MSVC checked iterators the encoder first requests and releases one
+proxy block. Refusal after that check in a `noexcept` constructor or move
+can still terminate the process.
+
+A sink accepts a complete span or reports failure. A `span_sink` fills the
+caller buffer. A `count_sink` measures an encoding without storing its payload.
+A custom sink's synchronous `write(byte_view)` returns `result<void>`.
+Consume the borrowed span before returning. A transport that can accept a
+partial write needs separate buffering.
+
+The encoder retains its first failure until reset. Resetting an encoder
+does not undo bytes already accepted by the sink. Discard a partial message
+and arrange fresh sink storage before retrying.

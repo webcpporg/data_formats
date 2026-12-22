@@ -1,0 +1,64 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// Generated from raw samples by qualification/views/measurements.py.
+
+[#bencode-build-time]
+=== Building a borrowed index
+
+Median microseconds per document, including index release. Lower is faster.
+
+[cols="2,1,1,1,1",options="header"]
+|===
+|Reader |GCC -O2 |GCC -O3 |Clang -O2 |Clang -O3
+|WebCPP before |89.442 |75.256 |91.672 |105.987
+|WebCPP automatic |63.137 |55.779 |65.794 |75.630
+|WebCPP reserve 8,192 |60.116 |52.308 |59.864 |69.113
+|libtorrent integrated |77.649 |71.574 |53.625 |56.581
+|libtorrent external |89.865 |88.629 |70.342 |69.573
+|===
+
+The next table counts dynamic instructions during construction.
+The heap columns agree across all four builds. Peak includes temporary
+allocations. Retained counts the live index and spare capacity before release.
+
+[cols="2,1,1,1,1,1",options="header"]
+|===
+|Reader |GCC -O3 Ir |Clang -O3 Ir |Peak KiB |Retained KiB |Calls
+|WebCPP before |1,290,529 |1,717,410 |144 |96 |10
+|WebCPP automatic |979,860 |1,245,014 |144 |96 |10
+|WebCPP reserve 8,192 |908,115 |1,173,383 |96 |96 |1
+|libtorrent integrated |932,323 |980,406 |96 |64 |15
+|libtorrent external |1,161,614 |1,209,702 |96 |64 |15
+|===
+
+[#bencode-navigation-time]
+=== Navigating an index
+
+Walk starts with a ready index. Total independently times construction,
+one complete visit and release. Each visit consumes the kind, original
+interval, payload interval and child count of every node, including keys.
+Times are median microseconds per document.
+
+[cols="2,1,1,1,1",options="header"]
+|===
+|Reader |GCC -O3 walk |GCC -O3 total |Clang -O3 walk |Clang -O3 total
+|WebCPP before |25.396 |105.061 |29.510 |137.980
+|WebCPP automatic |25.615 |81.682 |29.445 |107.159
+|WebCPP reserve 8,192 |26.310 |79.258 |29.442 |99.681
+|libtorrent integrated |51.008 |127.976 |50.749 |106.934
+|libtorrent external |50.738 |141.884 |50.444 |121.273
+|===
+
+Across ten inputs and four builds, WebCPP with automatic growth
+had the following counts of lower medians. Small differences can reflect timer noise.
+
+[cols="2,1,1",options="header"]
+|===
+|Compared with |Build |Total
+|WebCPP before |40 of 40 |39 of 40
+|libtorrent integrated |16 of 40 |32 of 40
+|===

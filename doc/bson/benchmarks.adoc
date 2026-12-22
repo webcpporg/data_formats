@@ -1,0 +1,95 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-benchmarks]
+== Earlier measurements for BSON
+
+These figures describe the earlier standalone implementation. Operation
+names in the archived data identify the paths measured at that revision.
+The unified library needs a new run before comparing its performance.
+
+The native benchmark in `bench/bson/` measures every reader and writer over three
+deterministic inputs in release mode (`-O3 -DNDEBUG`): a 36-byte file entry,
+a 50,369-byte manifest of 1,024 entries and 16 tags, and a 262,178-byte
+document holding 256 KiB of binary data. `bench/bson/README.md` gives the exact
+commands. The numbers below were measured on Apple M5 Max with Apple clang version 21.0.0 (clang-2100.5.3.3), median
+nanoseconds per operation over 15 rounds, on a machine shared with other
+builds (load average about 16): compare rows of one table rather than
+absolute values.
+
+=== small (36 bytes)
+
+[cols="3,2,2",options="header"]
+|===
+|Operation |Median ns |MB/s
+|parser_events |72.8 |494.6
+|parser_events_64 |73.0 |493.2
+|cursor |78.7 |457.3
+|wire_cursor_drive |124.7 |288.6
+|view_index |98.3 |366.3
+|view_index_arena |83.3 |432.4
+|view_index_fixed |77.8 |462.5
+|parse_into |111.7 |322.3
+|view_project |108.5 |331.8
+|push_encoder_vector |137.0 |262.8
+|push_encoder_span |49.4 |729.0
+|serializer_4096 |236.3 |152.3
+|serialize |285.1 |126.3
+|round_trip |421.9 |85.3
+|===
+
+=== records (50369 bytes)
+
+[cols="3,2,2",options="header"]
+|===
+|Operation |Median ns |MB/s
+|parser_events |87856.2 |573.3
+|parser_events_64 |89195.9 |564.7
+|cursor |86937.5 |579.4
+|wire_cursor_drive |129170.9 |389.9
+|view_index |92710.4 |543.3
+|view_index_arena |88425.0 |569.6
+|view_index_fixed |88145.9 |571.4
+|parse_into |154616.6 |325.8
+|view_project |116902.1 |430.9
+|push_encoder_vector |106208.4 |474.2
+|push_encoder_span |82277.1 |612.2
+|serializer_4096 |221791.7 |227.1
+|serialize |224293.8 |224.6
+|round_trip |385975.0 |130.5
+|manual_cursor_loop |107535.4 |468.4
+|manual_view_loop |100750.0 |499.9
+|===
+
+=== binary (262178 bytes)
+
+[cols="3,2,2",options="header"]
+|===
+|Operation |Median ns |MB/s
+|parser_events |71.7 |3657617.2
+|parser_events_64 |26755.8 |9798.9
+|cursor |81.7 |3210604.9
+|wire_cursor_drive |124.2 |2111274.0
+|view_index |105.0 |2496933.3
+|view_index_arena |88.3 |2967828.8
+|view_index_fixed |85.0 |3084447.1
+|parse_into |3795.0 |69085.1
+|view_project |3415.8 |76753.6
+|push_encoder_vector |7613.3 |34436.7
+|push_encoder_span |3236.7 |81002.6
+|serializer_4096 |7685.8 |34111.8
+|serialize |4625.8 |56677.1
+|round_trip |13590.8 |19290.8
+|===
+
+
+The validating readers never copy or scan binary payloads, so indexing the
+256 KiB document costs about as much as indexing the 36-byte one. The
+generic `wire_cursor` costs more than the native cursor, and the shared typed
+paths (`parse_into`, `view_project`) cost more than the hand-written loops
+(`manual_cursor_loop`, `manual_view_loop`) they replace; the serializer pays
+for its sizing pass. Linux and WebAssembly timings are unavailable: those
+lanes were run for correctness only.

@@ -1,0 +1,270 @@
+{
+    "boundaries": [
+        {
+            "headers": [
+                "include/webcpp/data_formats/bencode.hpp",
+                "include/webcpp/data_formats/bencode/*.hpp",
+                "include/webcpp/data_formats/bencode/*/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/bencode/codecs.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/codecs",
+                "webcpp/crypto",
+                "webcpp/hash",
+                "boost/asio",
+                "boost/beast",
+                "boost/cobalt",
+                "filesystem",
+                "libtorrent"
+            ],
+            "why": "Only the optional Codecs adapter imports Codecs. Transport, protocols and hashing belong to applications."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/bencode/views/*.hpp",
+                "include/webcpp/data_formats/bencode/basic_parser.hpp",
+                "include/webcpp/data_formats/bencode/cursor.hpp",
+                "include/webcpp/data_formats/bencode/validate.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/data_formats/bencode/adapters.hpp",
+                "webcpp/data_formats/bencode/serializer.hpp",
+                "webcpp/data_formats/bencode/encoder.hpp"
+            ],
+            "why": "The recognizer and borrowed index must be usable independently of record adapters and writers."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/cbor/*.hpp",
+                "include/webcpp/data_formats/cbor/detail/*.hpp",
+                "include/webcpp/data_formats/cbor/views/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/cbor/codecs.hpp",
+                "include/webcpp/data_formats/cbor/value_traits.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/document",
+                "webcpp/codecs",
+                "webcpp/wire",
+                "webcpp/data_formats/cbor/adapters"
+            ],
+            "why": "The wire core and borrowed views are independent of owning DOMs and conversion integration."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/cbor/adapters/*.hpp",
+                "include/webcpp/data_formats/cbor/adapters/detail/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/cbor/adapters/wire.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/wire",
+                "webcpp/data_formats/cbor/adapters/wire"
+            ],
+            "why": "Only the optional Wire mapping depends on webcpp::wire."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/cbor/adapters/wire.hpp",
+                "include/webcpp/data_formats/cbor/adapters/wire/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/cbor/adapters/wire/codecs.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/document",
+                "webcpp/codecs",
+                "webcpp/data_formats/cbor/codecs.hpp",
+                "webcpp/data_formats/cbor/adapters/wire/codecs.hpp"
+            ],
+            "why": "The Wire mapping needs only the core and webcpp::wire; its Codecs integration is one optional header."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/message_pack.hpp",
+                "include/webcpp/data_formats/message_pack/*.hpp",
+                "include/webcpp/data_formats/message_pack/*/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/message_pack/codecs.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "boost/asio",
+                "boost/beast",
+                "boost/cobalt",
+                "webcpp/codecs",
+                "webcpp/crypto",
+                "webcpp/hash",
+                "webcpp/document",
+                "webcpp/data_formats/bencode",
+                "webcpp/data_formats/cbor",
+                "webcpp/data_formats/bson",
+                "webcpp/data_formats/ubjson",
+                "webcpp/data_formats/csv",
+                "filesystem",
+                "msgpack"
+            ],
+            "why": "Only the optional Codecs adapter imports Codecs. Transports, documents, other formats and the reference implementations belong to applications and tests."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/message_pack/detail/machine.hpp",
+                "include/webcpp/data_formats/message_pack/basic_parser.hpp",
+                "include/webcpp/data_formats/message_pack/cursor.hpp",
+                "include/webcpp/data_formats/message_pack/views.hpp",
+                "include/webcpp/data_formats/message_pack/views/*.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/data_formats/message_pack/encoder.hpp",
+                "webcpp/data_formats/message_pack/sink.hpp",
+                "webcpp/wire/output.hpp",
+                "webcpp/wire/input.hpp",
+                "webcpp/wire/serializer.hpp",
+                "webcpp/wire/project.hpp"
+            ],
+            "why": "The recognizer, the parser, the cursor and the borrowed index are usable without the writer and without the typed mapping."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/bson.hpp",
+                "include/webcpp/data_formats/bson/*.hpp",
+                "include/webcpp/data_formats/bson/*/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/bson/codecs.hpp",
+                "include/webcpp/data_formats/bson/extended_json.hpp",
+                "include/webcpp/data_formats/bson/detail/extended_json_input.hpp",
+                "include/webcpp/data_formats/bson/detail/extended_json_scalars.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/codecs",
+                "webcpp/data_formats/bencode",
+                "webcpp/data_formats/cbor",
+                "webcpp/data_formats/message_pack",
+                "webcpp/data_formats/ubjson",
+                "webcpp/data_formats/csv",
+                "webcpp/document",
+                "webcpp/crypto",
+                "boost/asio",
+                "boost/beast",
+                "boost/cobalt",
+                "filesystem",
+                "emscripten"
+            ],
+            "why": "The core reads and writes BSON bytes only: no JSON storage, no other format, no transport and no runtime. Only the optional Codecs adapter imports Codecs."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/bson/detail/*.hpp",
+                "include/webcpp/data_formats/bson/views/*.hpp",
+                "include/webcpp/data_formats/bson/views.hpp",
+                "include/webcpp/data_formats/bson/basic_parser.hpp",
+                "include/webcpp/data_formats/bson/cursor.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/data_formats/bson/encoder.hpp",
+                "webcpp/data_formats/bson/serializer.hpp",
+                "webcpp/data_formats/bson/adapters"
+            ],
+            "why": "The recognizer, the parser, the cursor and the borrowed index stay usable without writers and record adapters.",
+            "except": [
+                "include/webcpp/data_formats/bson/detail/extended_json_input.hpp",
+                "include/webcpp/data_formats/bson/detail/extended_json_scalars.hpp"
+            ]
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/ubjson.hpp",
+                "include/webcpp/data_formats/ubjson/*.hpp",
+                "include/webcpp/data_formats/ubjson/*/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/ubjson/codecs.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/codecs",
+                "webcpp/data_formats/bencode",
+                "webcpp/data_formats/cbor",
+                "webcpp/data_formats/message_pack",
+                "webcpp/data_formats/bson",
+                "webcpp/data_formats/csv",
+                "webcpp/document",
+                "webcpp/crypto",
+                "boost/asio",
+                "boost/beast",
+                "boost/cobalt",
+                "filesystem"
+            ],
+            "why": "Only the optional Codecs adapter imports Codecs. The format names no other format, no JSON storage, no transport and no file system."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/ubjson/detail/machine.hpp",
+                "include/webcpp/data_formats/ubjson/basic_parser.hpp",
+                "include/webcpp/data_formats/ubjson/cursor.hpp",
+                "include/webcpp/data_formats/ubjson/views/*.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/data_formats/ubjson/encoder.hpp",
+                "webcpp/data_formats/ubjson/serializer.hpp",
+                "webcpp/data_formats/ubjson/adapters"
+            ],
+            "why": "The recognizer, the parser, the cursor and the borrowed index are usable without writers and record adapters."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/csv.hpp",
+                "include/webcpp/data_formats/csv/*.hpp",
+                "include/webcpp/data_formats/csv/*/*.hpp"
+            ],
+            "except": [
+                "include/webcpp/data_formats/csv/codecs.hpp"
+            ],
+            "must-not-include": [
+                "boost/json",
+                "webcpp/codecs",
+                "webcpp/data_formats/bencode",
+                "webcpp/data_formats/cbor",
+                "webcpp/data_formats/message_pack",
+                "webcpp/data_formats/bson",
+                "webcpp/data_formats/ubjson",
+                "webcpp/document",
+                "webcpp/crypto",
+                "webcpp/hash",
+                "boost/asio",
+                "boost/beast",
+                "boost/cobalt",
+                "filesystem",
+                "locale",
+                "iostream",
+                "sstream"
+            ],
+            "why": "Only the optional Codecs adapter imports Codecs. Transports, files, other formats and locale-dependent streams belong to applications."
+        },
+        {
+            "headers": [
+                "include/webcpp/data_formats/csv/detail/machine.hpp",
+                "include/webcpp/data_formats/csv/basic_parser.hpp",
+                "include/webcpp/data_formats/csv/cursor.hpp",
+                "include/webcpp/data_formats/csv/views.hpp",
+                "include/webcpp/data_formats/csv/views/*.hpp"
+            ],
+            "must-not-include": [
+                "webcpp/data_formats/csv/encoder.hpp",
+                "webcpp/data_formats/csv/serializer.hpp",
+                "webcpp/data_formats/csv/adapters"
+            ],
+            "why": "The recognizer, the parser, the cursor and the borrowed index are usable without writers or typed adapters."
+        }
+    ]
+}

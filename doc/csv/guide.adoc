@@ -1,0 +1,125 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-overview]
+== What CSV carries
+
+A CSV table is text: records separated by line breaks, fields separated by
+a delimiter, and fields that contain the delimiter, a quote or a line break
+enclosed in quotes, with every quote inside doubled.
+https://www.rfc-editor.org/rfc/rfc4180[RFC 4180] documents the format and
+registers the `text/csv` media type, whose `header` parameter says whether
+the first record names the columns;
+https://www.rfc-editor.org/rfc/rfc7111[RFC 7111] adds fragment identifiers
+that select rows, columns and cells, and the current registration makes
+UTF-8 the default charset.
+
+The RFC leaves many choices open: line breaks, a final line break, a byte
+order mark, blank lines, an empty input, ragged rows, repeated header names,
+the characters a field may hold. This library makes every one of them an
+explicit field of `csv::dialect`, strict by default, and never sniffs or
+guesses. A field is text: the library never trims it, never infers a type
+and never rewrites it (a leading `=` stays a leading `=`). A number, a float
+or a bool exists only when the application asks for one, by the type of a
+member it reads into.
+
+[#csv-start]
+== Read and write a table
+
+Use a {cpp}23 compiler and Boost 1.93.0. Place this library in `libs/data_formats`
+inside the WebCPP superproject, with Wire in `libs/wire`. The target
+`/webcpp/data_formats//csv` supplies `webcpp/data_formats/csv.hpp`; the optional target
+`/webcpp/data_formats//csv_codecs` adds `webcpp/data_formats/csv/codecs.hpp` and needs the Codecs and
+Secure libraries. Run the first example with the superproject's B2:
+
+[source,bash]
+----
+b2 libs/data_formats/example/csv//csv_quick_start.output
+----
+
+A sequence of described records is a table whose header names the
+columns; `wire::field_name` renames a member for every Wire format.
+
+[source,cpp]
+----
+include::{examples}/csv/quick_start.cpp[tag=program,indent=0]
+----
+
+The example prints the table with each carriage return shown as `\r`:
+
+[listing]
+----
+include::{examples}/csv/quick_start.expected[]
+----
+
+[#csv-dialect]
+== Choose a dialect
+
+Every reader takes `csv::parse_options`, a dialect and budgets; the encoder
+takes `csv::encode_options`, the same dialect, budgets and a writing style.
+The defaults read the RFC 4180 grammar exactly, with UTF-8 text. The typed
+operations use `csv::table_dialect`, the same dialect with a header.
+
+[cols="2,2,4",options="header"]
+|===
+|Choice |Default |Alternatives
+|`delimiter` |`,` |TAB or any ASCII punctuation other than the quote
+|`quote` |`"` |any ASCII punctuation other than the delimiter, `+`, `-` and `.`; quotes are always escaped by doubling
+|`breaks` |`line_breaks::crlf`: a lone CR or LF outside quotes is an error |`crlf_or_lf` accepts a lone LF; inside quotes CR and LF are always data
+|`last` |`final_break::optional` |`required`: the last record needs its line break
+|`header` |`header_row::absent` (`present` in `table_dialect`) |`present`: record 0 is the header, an empty input is `missing_header`
+|`bom` |`bom_policy::reject`: a UTF-8 BOM at offset 0 is `unexpected_bom` |`accept` keeps U+FEFF as text, `strip` removes it
+|`blanks` |`blank_lines::record`: a blank line is one empty field |`skip`
+|`empty` |`empty_input::no_records` |`one_empty_field`, as the grammar reads an empty input
+|`terminal` |`terminal_empty::field`: `a,` is two fields |`reject`: `trailing_delimiter`, while `a,""` stays valid
+|`ragged` |`ragged_rows::reject`: `field_count_mismatch` |`allow`
+|`duplicates` |`duplicate_headers::reject` |`allow`; a mapping by name still refuses them
+|`text` |`text_validation::utf8`: strict UTF-8, no control character but CR and LF in quotes |`utf8_controls` admits TAB and the other controls, `none` treats fields as octets
+|===
+
+`csv::validate` checks a dialect at compile time or run time. The encoder
+writes only what a reader with the same dialect accepts: it quotes a
+delimiter, a quote, CR or LF, a record of one empty field, a leading
+U+FEFF in the first field, and an empty last field the dialect would
+reject; `quoting::all` quotes every field and `quote_padded` also quotes a
+value with leading or trailing spaces. It writes CRLF after every record,
+or LF for a dialect that reads it.
+
+`csv::dialect_of_media_type` reads the `header` and `charset` parameters of
+a `text/csv` media type; `csv::media_type_of` writes them. A charset other
+than UTF-8 or US-ASCII is `unsupported_charset`: the library never
+transcodes.
+
+[#csv-parts]
+== The parts of the library
+
+Every reader steps one recognizer, `detail::machine`: it returns after at
+most one event, accepts any fragmentation of the input, checks every budget
+byte by byte and reports a failure at the same offset whatever the
+chunking. The parts differ in who drives it and what they keep.
+
+[cols="2,3,3,2",options="header"]
+|===
+|Operation |Input |Output |Allocates
+|`basic_parser<Handler>` |chunks, pushed |named callbacks or native events |header names
+|`cursor` |a whole stable buffer |native events, pulled |header names
+|`wire_cursor` |a whole stable buffer |Wire generic events, pulled |header names, one scratch value
+|`adapters::wire_parser<V>` |chunks, pushed |Wire generic events to a visitor |header names
+|`parse_view` |a whole stable buffer |an index: rows and fields |one slot per record and field, or caller storage
+|`parser_for<T>` |chunks, pushed |a typed destination |the destination, header columns
+|`codecs::decode_into` |a whole table |an existing destination |the destination, header columns
+|`codecs::decode<T>` |a whole table |a new value |the result, header columns
+|`adapters::project` |an index |a typed destination |the destination
+|`encoder<Sink>` |calls |bytes through a sink |header names
+|`serializer` |a typed source |bytes into caller buffers |one operation's bytes
+|`codecs::encode` |a typed source |a `std::string` |the result
+|`adapters::write` |a typed source |bytes through a caller's encoder |header names
+|`adapters::event_writer` |Wire generic events |bytes through an encoder |header names
+|===
+
+The convenience header `webcpp/data_formats/csv.hpp` includes everything but the Codecs
+integration, `webcpp/data_formats/csv/codecs.hpp`. The recognizer, the parser, the
+cursor and the views include no writer and no adapter.

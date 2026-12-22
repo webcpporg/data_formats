@@ -1,0 +1,7 @@
+81 a1 61 2a
+a = 42, encoded in 1 byte(s)
+3 records in caller storage
+offset 0 depth 0 begin_map
+offset 1 depth 1 str
+offset 3 depth 1 integer
+offset 4 depth 0 end_map

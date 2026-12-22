@@ -1,0 +1,10 @@
+done 1, 47 bytes:
+  7b 23 55 03 55 05 62 79 74 65 73 5b 24 55 23 55 02 01 02 55 05 66 6c 61 67 73 5b 24 54 23 55 04 55 03 69 64 73 5b 24 49 23 55 02 fe d4 01 2c
+extra element: count_mismatch, 5 bytes kept
+depth 0: { with type -, count 3
+depth 1: [ with type U, count 2
+depth 1: [ with type T, count 4
+depth 1: [ with type I, count 2
+binary of 2 bytes, 4 flags, ids[1] = 300
+7 index slots for 47 input bytes
+huge count: element_limit_exceeded at 4

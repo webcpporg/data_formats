@@ -1,0 +1,311 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+= data_formats: Read and write six data formats in {cpp}
+:toc: left
+:toclevels: 2
+:idprefix:
+:sectanchors:
+:example-caption!:
+:attribute-missing: warn
+
+[#data_formats-start]
+== Choose a format
+
+Choose the format your peer uses, then the kind of access you need.
+For a command line tool inspecting one field, keep the input alive and
+navigate a view. For a network stream, deliver each chunk to a parser.
+For application records, describe the members once with Boost.Describe and
+use WebCPP Codecs. Each format checks the values that it can represent.
+
+Each row names a namespace under `webcpp::data_formats`, a header below
+`webcpp/data_formats/` and a B2 target below `/webcpp/data_formats//`.
+The base header `webcpp/data_formats.hpp` supplies configuration alone.
+
+[cols="1,2,1,3",options="header"]
+|===
+|Guide |Namespace and target |Header |Typical use
+|<<format-bencode,Bencode>> |`bencode` |`bencode.hpp` |Preserve torrent metadata and the exact bytes of a signed field.
+|<<format-cbor,CBOR>> |`cbor` |`cbor.hpp` |Read tagged values, exact numbers and text or byte strings.
+|<<format-message_pack,MessagePack>> |`message_pack` |`message_pack.hpp` |Exchange counted containers and extension payloads.
+|<<format-bson,BSON>> |`bson` |`bson.hpp` |Keep document order, BSON integer widths and native scalar types.
+|<<format-ubjson,UBJSON>> |`ubjson` |`ubjson.hpp` |Read counted or uncounted containers and optimized byte arrays.
+|<<format-csv,CSV>> |`csv` |`csv.hpp` |Read records with explicit dialect and header rules.
+|===
+
+[#data_formats-codecs]
+=== Convert complete values
+
+For each format, add the target with the `_codecs` suffix and include
+its `codecs.hpp`, for example `/webcpp/data_formats//csv_codecs` and
+`webcpp/data_formats/csv/codecs.hpp`. For described CBOR types also add
+`/webcpp/data_formats//cbor_wire` and include
+`webcpp/data_formats/cbor/adapters/wire/codecs.hpp`. The optional
+`cbor_boost_json` and `cbor_document` targets provide the two CBOR
+document mappings. The native CBOR target has no Wire dependency.
+To read MongoDB Extended JSON, add `bson_extended_json` and include
+`webcpp/data_formats/bson/extended_json.hpp`. The BSON core has no
+dependency on Boost.JSON.
+
+The operations below live in `webcpp::codecs`. The format object supplies
+the grammar settings, limits and mapping options. The binary formats
+produce bytes. CSV produces text.
+
+[cols="2,4",options="header"]
+|===
+|Operation |When to use it
+|`encoded_size(format, value)` |Plan a buffer. Check the result of the subsequent conversion even when the size fits.
+|`encode(format, value)` |Return an owning result. Keep the source stable through counting and writing.
+|`decode<T>(format, input)` |Build a fresh value and expose it only on success. Choose this operation when updates must be atomic.
+|`decode_into(format, input, out)` |Fill an existing destination using a codec that supports direct input. Keep the input and destination disjoint.
+|===
+
+When `encoded_size` returns `SIZE_MAX`, the format has refused the size.
+Both owning and span forms of `encode` report `codecs::error::input_too_long`.
+Check the format's limits before retrying. For a valid size larger than
+the available span, `encode` reports `codecs::error::output_too_small`.
+A larger span can resolve that case. Both checks leave the buffer untouched.
+
+Check the result before using the value. Configuration and input bound
+checks in Codecs precede any update. Once decoding starts, a failure may
+leave updated fields or a prefix of complete elements. The destination
+remains valid for destruction or reuse. Never publish it on failure.
+An allocator or application callback may propagate an exception when
+exceptions are enabled.
+
+Use an explicitly sized byte span for binary input. A character array
+passed directly to Codecs is text up to its first zero. BSON refuses a
+plain `char[N]` because even an ordinary length contains zero bytes.
+An explicitly sized `std::string_view` can also preserve embedded zeroes
+where character input is supported. For a string literal, exclude the
+terminating zero from the extent.
+
+An output span shorter than the required size fails with
+`codecs::error::output_too_small`. A size refusal reported by the codec
+as `SIZE_MAX` becomes `codecs::error::input_too_long` during preflight.
+A format may report a more specific error from a native operation.
+Each guide lists its own errors and describes how to recover.
+
+[#data_formats-flow]
+=== Read and write incrementally
+
+A push parser accepts fragments. A cursor walks a stable input buffer.
+A view borrows its input, and any index storage must also remain alive.
+The format chapters describe validation timing, including errors that
+CBOR can defer until a view is visited. Projection reads an indexed or
+borrowed value without a second conversion through an intermediate
+document.
+
+Use a validating encoder to write one operation at a time or a pull
+serializer to read output into successive buffers. Keep the source alive
+until the serializer finishes or is reset. WebCPP Wire supplies shared
+schemas, events and traversal. A bridge can refuse an event outside the
+writer's model. If the original bytes matter, retain the input slice
+instead of using an encode and decode cycle.
+
+[#data_formats-platforms]
+=== Build and test
+
+Use {cpp}23 and Boost 1.93.0 in the WebCPP superproject, with
+`libs/data_formats` and the dependencies of the selected targets checked
+out. The test and documentation projects also exercise optional adapters.
+From the superproject root, run the following commands.
+
+[source,bash]
+----
+b2 -a exception-handling=on,off libs/data_formats/test libs/data_formats/example
+b2 -a exception-handling=on libs/data_formats/doc
+----
+
+Every format enters the same contract tests through
+`test/support/formats.hpp`. The registry supplies one valid reference
+encoding and one malformed input independently of the writers.
+`test/family_contracts.cpp` checks the owning and direct operations,
+all smaller output spans, recovery, input lifetime and numeric overflow.
+A forwarding codec with a dispatch counter exercises the two Codecs
+preconditions without requiring an oversize input. `test/reuse.cpp`
+checks pointers, capacity, allocator selection and nested storage.
+CSV uses a row with scalar columns. Its nested record and map exclusion
+has an explicit reason in the registry.
+
+Two suites exercise components independently of the public conversions.
+`test/recognition_contracts.cpp` supplies a scripted handler and a checked
+byte source. It verifies exactly how much input a recognizer consumes
+across splits, refusals, resets and consecutive documents.
+`test/internal_contracts.cpp` uses a segment sink and a memory resource
+that records live storage. It checks buffer limits, ownership transfer,
+name offsets, fragment positions, floating-point bits and UTF-8 boundaries.
+
+The library defines `WEBCPP_DATA_FORMATS_NO_EXCEPTIONS` when WebCPP
+disables exceptions. This removes the throwing convenience overloads.
+Use the error code and result interfaces in both build modes.
+
+With checked MSVC iterators, the standard library can allocate a
+bookkeeping proxy even in a `noexcept` constructor. On guarded paths
+the format probes a caller resource before construction. A resource
+that accepts the probe and refuses the proxy can still terminate the
+program, as can refusal during a `noexcept` move. A monotonic resource
+may retain the probe bytes. Without exceptions, ensure that a growable
+resource can satisfy every request. CSV header storage uses the zero-count
+vector constructor so a second refusal can reach the allocation handler.
+
+When decoding into nested PMR vectors, Wire probes before staging a new
+row on checked MSVC builds. When the element supports default construction
+with the selected allocator, the zero-count constructor lets the actual
+proxy refusal propagate on MSVC 14.5. The format's existing allocation
+policy still applies. Reusing an existing row skips this construction.
+Outer capacity alone cannot supply
+storage for new rows or their bookkeeping.
+
+For GCC use Linux. Homebrew GCC on macOS can place a constant Boost.System
+error category containing mutable state in read-only storage. Access to
+that state can crash even in a program using Boost.System alone.
+
+[#data_formats-recipes]
+== Practical examples
+
+Each program is a complete translation unit. Its output comes from the
+same file checked by the example target. The six inputs below make it
+possible to see how the wire representation affects an application.
+
+[cols="1,3",options="header"]
+|===
+|Format |Task
+|`bencode` |<<data_formats-bencode-limits,Inspect metadata within a depth budget>>
+|`cbor` |<<data_formats-cbor-chunks,Read a byte string in chunks>>
+|`message_pack` |<<data_formats-message_pack-catalog,Decode a catalog into reusable storage>>
+|`bson` |<<data_formats-bson-invoice,Preserve the scale of a Decimal128 invoice>>
+|`ubjson` |<<data_formats-ubjson-samples,Read a series of measurements>>
+|`csv` |<<data_formats-csv-tabular,Import tab-separated identifiers>>
+|===
+
+[#data_formats-bencode-limits]
+=== Inspect metadata within a depth budget
+
+A torrent inspector can bound the work it accepts before reading metadata.
+The dictionary is the first level and its file list is the second. The first
+pass reports the position of the opening list. The second uses a budget
+chosen for this schema. In a service, keep the configured limit after a
+refusal unless a trusted caller supplies a different policy.
+
+[source,cpp]
+----
+include::{examples}/bencode/limits.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/limits.expected[]
+----
+
+[#data_formats-cbor-chunks]
+=== Read a byte string in chunks
+
+A recorder can send a byte string before it knows the total length.
+Process the borrowed chunks directly, keeping the source array alive.
+Check the result of each step because the view may discover a malformed
+chunk during iteration. An empty chunk contributes no samples.
+
+[source,cpp]
+----
+include::{examples}/cbor/chunks.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/cbor/chunks.expected[]
+----
+
+[#data_formats-message_pack-catalog]
+=== Decode a catalog into reusable storage
+
+A shop receives a page of books as an array of maps. Keep prices in integer
+cents and reserve space for the usual page size. Pass the same vector to
+`decode_into` for the next page. A failure can leave a partially updated
+page, so publish only a successful result.
+
+[source,cpp]
+----
+include::{examples}/message_pack/catalog.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/catalog.expected[]
+----
+
+[#data_formats-bson-invoice]
+=== Preserve the scale of a Decimal128 invoice
+
+A billing import receives Extended JSON. Use the optional
+`bson_extended_json` target to read the Decimal128 wrapper. The adapter
+uses a temporary Boost.JSON tree and writes into a seekable sink. Discard
+the bytes on failure. The application keeps the decimal representation
+through decoding, including the trailing zero in the amount.
+
+[source,cpp]
+----
+include::{examples}/bson/invoice.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/invoice.expected[]
+----
+
+[#data_formats-ubjson-samples]
+=== Read a series of measurements
+
+A sensor packet contains an array of floating-point samples. Use a typed
+sequence when the application needs all the values. Check for an empty
+series before asking for its minimum and maximum.
+
+[source,cpp]
+----
+include::{examples}/ubjson/samples.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/samples.expected[]
+----
+
+[#data_formats-csv-tabular]
+=== Import tab-separated identifiers
+
+A shipping system exports identifiers with leading zeroes. A string
+member preserves them. Set the delimiter separately for input and output,
+then check the exact bytes of a record whose label contains a tab.
+The header supplies the member names.
+
+[source,cpp]
+----
+include::{examples}/csv/tabular.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/tabular.expected[]
+----
+
+include::bencode/bencode.adoc[]
+
+include::cbor/cbor.adoc[]
+
+include::message_pack/message_pack.adoc[]
+
+include::bson/bson.adoc[]
+
+include::ubjson/ubjson.adoc[]
+
+include::csv/csv.adoc[]
+
+[#reference]
+== Reference
+
+include::{reference}[leveloffset=+1]
+
+include::changelog.adoc[]

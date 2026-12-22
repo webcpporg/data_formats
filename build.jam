@@ -1,0 +1,33 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+#
+project /webcpp/data_formats ;
+
+alias data_formats : : : : <include>include <library>/webcpp/config//config <library>/boost//headers ;
+
+alias bencode : : : : <library>data_formats <library>/webcpp/wire//wire ;
+alias bencode_codecs : : : : <library>bencode <library>/webcpp/codecs//codecs ;
+
+alias cbor : : : : <library>data_formats ;
+alias cbor_codecs : : : : <library>cbor <library>/webcpp/codecs//codecs ;
+alias cbor_wire : : : : <library>cbor <library>/webcpp/wire//wire ;
+alias cbor_boost_json : : : : <library>cbor_codecs <library>/webcpp//boost_json ;
+alias cbor_document : : : : <library>cbor_codecs <library>/webcpp/document//document ;
+
+alias message_pack : : : : <library>data_formats <library>/webcpp/wire//wire ;
+alias message_pack_codecs : : : : <library>message_pack <library>/webcpp/codecs//codecs ;
+
+alias bson : : : : <library>data_formats <library>/webcpp/wire//wire ;
+alias bson_codecs : : : : <library>bson <library>/webcpp/codecs//codecs ;
+alias bson_extended_json : : : : <library>bson_codecs <library>/webcpp//boost_json
+    <library>/webcpp//boost_charconv ;
+
+alias ubjson : : : : <library>data_formats <library>/webcpp/wire//wire ;
+alias ubjson_codecs : : : : <library>ubjson <library>/webcpp/codecs//codecs ;
+
+alias csv : : : : <library>data_formats <library>/webcpp/wire//wire
+    <library>/webcpp//boost_charconv ;
+alias csv_codecs : : : : <library>csv <library>/webcpp/codecs//codecs ;

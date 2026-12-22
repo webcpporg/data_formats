@@ -1,0 +1,84 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-writing]
+== Write tables
+
+[#csv-encoder]
+=== The encoder
+
+`encoder<Sink>` writes one table: `begin_table()`, per record `begin_row()`,
+one `field(value)` per field (or `field_part` pieces closed by `field`) and
+`end_row()`, then `end_table()`. `+row({...})+` writes a whole record. It
+writes through a `wire::byte_sink`; a sink that also has `write_borrowed`,
+such as the serializer's packet, receives field text by reference, so the
+caller keeps that text alive until the sink delivered it. An lvalue sink is
+referenced, an rvalue handle is held by value, so an encoder over a handle
+moves and returns by value.
+
+It quotes exactly when a reader needs it (see <<csv-dialect>>), doubles
+every quote inside quotes, writes the selected line break after every
+record and never trims, rewrites or types a value. It refuses, writing
+nothing for the call: a field outside a record, a record without fields, a
+field count other than the first record's (unless ragged rows are
+allowed), repeated header names (unless allowed), text the dialect does not
+accept, a second table, an empty table the dialect would read as a record,
+and output beyond `limits`. The first failure is kept until `reset()`;
+bytes written before it stay in the sink and should be discarded.
+
+[#csv-serializer]
+=== Pull output into caller buffers
+
+`serializer` is `wire::basic_serializer` over the CSV encoder, restricted to
+the typed table shapes of <<csv-mapping>>. `reset(&source, options)` binds a
+stable source without writing; `read(buffer, ec)` fills a caller buffer,
+may split any token, a line break included, across reads, and makes
+progress with any nonempty buffer; `done()` reports completion. A zero
+capacity read is `insufficient_buffer` without progress, a read before any
+reset is `invalid_state`, and a failure persists until the next reset. The
+serializer holds one encoder operation at a time (the header row is one)
+and borrows field text from the source. For a complete `std::string`,
+use `codecs::encode(fmt, value)`. For a caller's encoder use
+`adapters::write(encoder, value)`. A throwing `read` overload is
+available with exceptions enabled.
+
+The header row needs all column names before the first field. The
+serializer obtains the resolved names from the record schema.
+
+Export a book list to a text stream. The header uses `in_stock` for
+`copies`. The writer quotes the title containing a comma and doubles each
+quote inside the second title. A three-character buffer can split a
+doubled quote between reads. Write each returned view before reusing the
+buffer. This example selects LF for the terminal.
+
+[source,cpp]
+----
+include::{examples}/csv/serializer.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/serializer.expected[]
+----
+
+[#csv-bridge]
+=== Forwarding events
+
+`adapters::event_writer` writes Wire generic events into an encoder, for
+`wire::forward`. The writer consumes the field text during the call.
+A producer may reuse its buffer immediately, even for a field with
+doubled quotes. A `wire::packet_sink` copies those bytes for later delivery.
+Direct calls to `field` and the pull serializer still borrow stable text.
+
+The writer declares only what a table represents exactly: arrays
+for the table and its rows, and complete text inside a row. Every other
+kind (null, numbers, booleans, bytes, maps, tags) and every `partial`
+fragment is refused by `wire::forward` with `unsupported_value`, writing
+nothing: a number in a field would read back as text. A third array level
+or text outside a row is `unsupported_shape`. Forwarding the events of a
+`wire_cursor` reproduces its input byte for byte when the input is what the
+encoder writes with the same options; a needless pair of quotes, for
+example, reads back as the same value and is written without them.

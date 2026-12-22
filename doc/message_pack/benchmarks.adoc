@@ -1,0 +1,39 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#message_pack-benchmarks]
+== Earlier measurements for MessagePack
+
+These figures describe the earlier standalone implementation. Operation
+names in the archived data identify the paths measured at that revision.
+The unified library needs a new run before comparing its performance.
+
+`bench/message_pack/native.cpp` times every input and output path on three deterministic
+corpora and checks every result first; `bench/message_pack/README.md` gives the exact
+release build command (`-O3 -DNDEBUG`), the corpora, the generator and its
+seed, and every measured number. The figures below come from one run on an
+Apple Silicon Mac with Apple Clang 21, on 2026-12-19, while other processes
+shared the machine; Linux and WebAssembly timings were not measured.
+
+[cols="2,1,1",options="header"]
+|===
+|Operation on the 36,785-byte records corpus |ns per run |MB/s
+|Push parser events, whole input |34,441.5 |1,068.0
+|Cursor traversal |34,986.3 |1,051.4
+|View index, growable |44,809.0 |820.9
+|Hand-written cursor loop into the manifest |48,368.6 |760.5
+|`parse_into` |99,752.4 |368.8
+|`wire::drive` into `typed_reader` |101,840.7 |361.2
+|`parse_view` and `adapters::project` |78,761.0 |467.0
+|Hand-written encoder calls |54,758.7 |671.8
+|`adapters::write` |90,305.9 |407.3
+|Pull serializer, 4,096-byte reads |110,540.6 |332.8
+|===
+
+Payloads are never scanned: on the 262,169-byte binary corpus, the cursor
+takes 42.5 ns, the cost of its five values. Typed reading costs about twice
+the hand-written loop, which checks neither UTF-8 nor closed records, and the
+Wire output traversal about 65 % more than hand-written encoder calls.

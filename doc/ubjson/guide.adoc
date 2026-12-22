@@ -1,0 +1,254 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#ubjson-overview]
+== What UBJSON carries
+
+Universal Binary JSON (UBJSON) encodes the JSON data model in binary. This
+library implements Draft 12, the text of the specification repository
+(https://github.com/ubjson/universal-binary-json[ubjson/universal-binary-json],
+`spec12`). Every value starts with a one-byte ASCII marker; numbers are
+big-endian; strings, object keys and high-precision numbers carry a length
+written with an integer marker.
+
+[cols="1,1,3",options="header"]
+|===
+|Marker |Value |Payload after the marker
+|`Z` |null |none
+|`N` |no-op |none; a valueless byte that decoders skip
+|`T` `F` |true, false |none
+|`i` `U` `I` `l` `L` |int8, uint8, int16, int32, int64 |1, 1, 2, 4, 8 bytes, big-endian
+|`d` `D` |float32, float64 |4, 8 bytes, IEEE 754 big-endian
+|`H` |high-precision number |a length and the text of a JSON number
+|`C` |char |one byte from 0 to 127
+|`S` |string |a length and UTF-8 text
+|`[` `]` |array |elements, then `]`; or a header with a count
+|`{` `}` |object |keys (a length and UTF-8 text, never an `S` marker) and values
+|===
+
+A container may start with an optimized header: `$` and a type, which must
+be followed by `+#+` and a count, or `+#+` and a count alone. A counted
+container has no closing marker. In an optimized container the elements
+have no markers; an optimized array of `Z`, `T` or `F` has no payload at all.
+UBJSON has no binary type: binary data is the optimized uint8 array
+`+[$U#n+` followed by n bytes. For example, the array `[1, 2]` in this
+representation is `5b 24 55 23 55 02 01 02`.
+
+BJData and the markers of earlier drafts are not part of this grammar: `u`,
+`m`, `M`, `h`, `B`, `E`, `s`, `a`, `o` and `A` are invalid markers, and the
+count after `+#+` is always an integer.
+
+[#ubjson-start]
+== Quick start
+
+Use a {cpp}23 compiler and Boost 1.93.0, with the library in
+`libs/data_formats` of the WebCPP superproject next to Config and Wire. The target
+`/webcpp/data_formats//ubjson` supplies `webcpp/data_formats/ubjson.hpp`; the optional target
+`/webcpp/data_formats//ubjson_codecs` adds `webcpp/data_formats/ubjson/codecs.hpp` and needs Codecs and
+Secure. Describe a record once with Boost.Describe, write it, read it back:
+
+[source,cpp]
+----
+include::{examples}/ubjson/quick_start.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/quick_start.expected[]
+----
+
+The record is a counted object (`+{#U\x02+`) whose keys are written without
+the `S` marker, in declaration order. `wire::field_name` renames `size` for
+every format; `ubjson::adapters::field_name` would rename it for UBJSON
+only, and wins.
+
+[#ubjson-machine]
+== One recognizer, four ways to read
+
+`detail/machine.hpp` is the only grammar. It returns after at most one
+event, accepts input split at any byte, checks every limit before it
+advances or allocates, and never looks for markers inside a payload. The
+push parser, the pull cursor, the index builder and typed parsing all step
+it, so they accept the same documents and report the same errors at the
+same absolute offsets. The test `streaming` feeds every fixture split at
+every byte and truncated at every length; `differential` and `fuzz_smoke`
+compare the paths on generated and mutated documents.
+
+[#ubjson-parser]
+=== The push parser
+
+`basic_parser<Handler>` follows Boost.JSON's `basic_parser`: it owns a
+handler with named callbacks returning `bool` and taking an error code, and
+`write_some(more, data, size, ec)` returns the bytes it consumed. Strings,
+keys and high-precision numbers arrive as fragments when the input ends
+inside them; the size argument counts the bytes delivered so far. A
+completed root consumes only its own bytes, the first error is sticky until
+`reset()`, and `fail(ec)` stores a failure.
+
+[source,cpp]
+----
+include::{examples}/ubjson/streaming.cpp[tag=handler,indent=0]
+----
+
+[source,cpp]
+----
+include::{examples}/ubjson/streaming.cpp[tag=feed,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/streaming.expected[]
+----
+
+A handler can instead declare `on_event(event const&, ec)`: it then
+receives the machine's native events unchanged, with offsets, position,
+depth and the optimized type of each container, including no-op bytes. A
+handler that declares `bool paused() const` can suspend a write after any
+event; the next call resumes with the next event. The Wire bridge
+`adapters::wire_handler` uses both.
+
+[#ubjson-cursor]
+=== The pull cursor
+
+`cursor` reads a stable buffer. Its constructor reads the first event, so
+`current()` is valid unless `done()`; the overload with an error code
+reports a failure while priming. `next(ec)` advances; `skip(ec)` consumes
+the subtree of a begin event, collapsing optimized fixed-size arrays without
+events. Strings are never fragmented, no-op bytes are consumed silently, and
+a truncated input is `incomplete`, distinct from the normal end. Framing is
+explicit: `framing::single` reads one root followed only by no-op bytes;
+`framing::sequence` reads consecutive roots.
+
+The cursor satisfies `wire::event_cursor`: `current()` converts to
+`wire::event` and `wire_event()` returns the same projection, so Wire's
+`drive` and `typed_reader` run over it (see <<ubjson-mapping>>). Construct the
+cursor with an error code and check it before using the first event.
+A failed cursor is done.
+
+[source,cpp]
+----
+include::{examples}/ubjson/counted.cpp[tag=cursor,indent=0]
+----
+
+[#ubjson-views]
+=== Views over an index
+
+`parse_view(input)` validates one complete root and builds an index over the
+borrowed input; nothing is published unless the whole input is valid.
+`document_view::root()` returns a `value_view` with `kind()`, typed
+accessors returning `boost::system::result`, `encoded_bytes()` (the exact
+interval of the value in the input) and `payload_bytes()`. Arrays and
+objects are forward ranges with a constant-time `size()`; `at(index)` and
+`at(key)` find children. `as_binary()` borrows the payload of a `+[$U#n+`
+array. Integers convert with a range check, a high-precision number converts
+to an integer only when its value is an integer, `as_float()` takes `D` only
+when nothing is lost, and NaN payloads are kept.
+
+[source,cpp]
+----
+include::{examples}/ubjson/counted.cpp[tag=views,indent=0]
+----
+
+The index uses one slot per value and key, except the elements of an
+optimized array of a fixed-size type (`Z T F i U I l L d D C`), which are
+addressed arithmetically: a binary payload or a large array of nulls costs
+one slot. Every other slot covers at least one input byte, so an index never
+has more slots than its input has bytes. Slots come from a
+`std::pmr::memory_resource` or from caller storage. The overload
+`parse_view(input, slots)` allocates no index records and reports
+`workspace_exhausted` if the slots run out. Without a `parser_workspace`,
+the first 16 nesting frames fit inline. Deeper input can make the
+`boost::container::small_vector` of frames allocate. Supply both slots
+and a frame workspace for a bounded parse.
+
+With exceptions enabled, a resource that refuses every request gives
+`allocation_failure` on a growable index. Only MSVC with checked iterators
+requires a proxy block for vector construction and moves. The index checks
+the resource by requesting and releasing one such block before construction
+and each move into the result. Monotonic resources retain those blocks.
+Refusing the actual proxy after a successful check or during a later
+`noexcept` move can still terminate the program.
+
+The input and the index must outlive every view: `root()` is deleted on an
+rvalue document, and a temporary owning input is refused at compile time.
+
+[#ubjson-encoder]
+== Writing
+
+[#ubjson-encoder-push]
+=== The push encoder
+
+`encoder<Sink>` writes through any Wire byte sink (`span_sink`, `count_sink`,
+`append_sink`, `packet_sink`). The encoder validates the call before
+writing. A span or counting sink must have room for the complete operation.
+For example, `string("abc")` needs six bytes. With five bytes available
+a span sink retains its earlier content and position. An external sink
+can accept a header and refuse the payload. The accepted bytes remain
+in the count. The first error persists until `reset()`.
+
+The encoder refuses a key outside an object, a value where a key is
+required, more or fewer elements than a counted container declared, a
+closing call of the wrong kind or with a pending value, a second root,
+invalid UTF-8, an invalid number text and an exhausted budget. Integers use
+the smallest marker (`U` for 0 to 255, `i` for -128 to -1, then `I`, `l`,
+`L`); an unsigned value above the int64 range is `H` with its exact decimal
+spelling. Containers are unsized unless the caller declares a count; with a
+type as well, the container is optimized and every element must have that
+type.
+
+[source,cpp]
+----
+include::{examples}/ubjson/counted.cpp[tag=encode,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/counted.expected[]
+----
+
+`noop()` writes a no-op byte only where decoders skip it: before and after
+the root and at any position of an unoptimized container that still expects
+an element, a key or a value. Infinity and NaN follow the option
+`encode_options::non_finite`: refused by default, written with their bits
+(`preserve`), or written as `Z` as Draft 12 says for infinity (`null`,
+lossy). Direct string, key and binary operations can lend stable payloads
+until delivery. The encoder copies high-precision text during the call.
+The Wire event writer also consumes keys, strings and binary data before
+returning. A producer can reuse its input slot before a packet is drained.
+
+[#ubjson-serializer]
+=== The pull serializer
+
+`serializer` is `wire::basic_serializer` over this encoder. `reset(&value)`
+binds a stable source without writing; `read(buffer, ec)` fills a caller
+buffer, can split any token across reads and progresses with any nonempty
+buffer; `done()` reports completion. It holds one encoder operation at a
+time and lends string, key and binary payload from the source, so it never
+renders the document into hidden storage. A failure persists until `reset`
+and invalidates every byte produced so far. A zero-capacity read while
+output is pending is `wire::errc::insufficient_buffer`; a read before any
+`reset` is `errc::invalid_state`.
+
+Closing a counted container writes no byte, so a root that ends with one
+can still have steps after its last byte: a read that fills the buffer
+exactly with the final byte leaves `done()` false, and one more read
+returns nothing and completes. `codecs::encode` runs the remaining steps before
+returning the complete byte sequence.
+
+The three readings below fit in two five-byte chunks. The first chunk
+ends just after the marker of the first integer. The third read closes the
+counted array without producing another byte. Use `done()` to decide when
+to stop and consume only the prefix that `read` returned.
+
+[source,cpp]
+----
+include::{examples}/ubjson/serializer.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/serializer.expected[]
+----

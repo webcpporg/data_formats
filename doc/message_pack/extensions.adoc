@@ -1,0 +1,60 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#message_pack-extensions]
+== Extensions and timestamps
+
+An extension is a signed 8-bit type and opaque data. Types 0 to 127 belong to
+applications; types -128 to -1 are reserved by the specification, which
+defines only -1, the timestamp. Every reader exposes the type as
+`std::int8_t` and the data byte for byte, whatever the type; the encoder writes
+any type with the smallest format, or with a requested one.
+
+A timestamp is `seconds + nanoseconds / 10^9^` after 1970-01-01T00:00:00Z,
+with nanoseconds below one billion. `message_pack::timestamp` holds the
+seconds as the floor of the instant, so half a second before the epoch is
+`{-1, 500000000}`; this is the only reading under which the range the
+specification states for the 96-bit layout holds.
+
+[cols="1,2,3",options="header"]
+|===
+|Layout |Data |Range
+|32-bit (`d6 ff`) |unsigned seconds |0 to 2^32^-1 seconds, no nanoseconds
+|64-bit (`d7 ff`) |30 bits of nanoseconds above 34 bits of unsigned seconds |0 to 2^34^-1 seconds
+|96-bit (`c7 0c ff`) |unsigned 32-bit nanoseconds, then signed 64-bit seconds |-(2^63^) to 2^63^-1 seconds
+|===
+
+`encode_timestamp` picks the smallest layout and `decode_timestamp` accepts
+every length of 4, 8 or 12 bytes, in any ext format, and checks that the
+nanoseconds stay below one billion. `to_sys_time` and `from_sys_time` convert
+to and from `std::chrono::sys_time<std::chrono::nanoseconds>` with checked
+arithmetic: an instant outside the signed 64-bit nanosecond range is
+`integer_overflow`. The encoder's `timestamp()` writes an instant, and
+`value_view::as_timestamp()` reads one.
+
+By default, `timestamp_policy::validate`, every reader refuses a type -1
+extension that is not a valid timestamp with `invalid_timestamp`, at the
+offset of its marker, and the encoder refuses to write one. Under
+`timestamp_policy::opaque` type -1 is opaque data like every other type, and
+the error appears only when the data is read as a timestamp.
+
+[source,cpp]
+----
+include::{examples}/message_pack/extensions.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/extensions.expected[]
+----
+
+In the typed mapping, a `message_pack::timestamp` member is the extension:
+another extension type or another kind is a `type_mismatch`, and a bad layout
+is `invalid_timestamp`. The recognizer delivers a type -1 extension whole under
+the default policy. Under the opaque policy, `parser_for` can receive one in
+fragments; the typed reader assembles its at most twelve bytes in the staged
+destination, so acceptance and the error never depend on where the input was
+cut.

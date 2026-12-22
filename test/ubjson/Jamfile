@@ -1,0 +1,42 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+# Every test sees the optional Codecs target, so codecs.hpp also compiles
+# alone; only codecs.cpp and the headers-alone check of codecs.hpp use it.
+project : requirements <library>/webcpp/data_formats//ubjson <library>/webcpp/data_formats//ubjson_codecs ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+
+webcpp.compile ubjson_config : config.cpp ;
+webcpp.compile ubjson_config_no_exceptions : config.cpp : <exception-handling>off ;
+webcpp.compile ubjson_config_all_off : config.cpp : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_UBJSON_ALL_OFF ;
+webcpp.compile ubjson_config_developer_defined : config.cpp : <define>WEBCPP_DATA_FORMATS_UBJSON_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_UBJSON_DEVELOPER_DEFINED ;
+webcpp.compile ubjson_concepts : concepts.cpp ;
+webcpp.compile ubjson_fuzz : fuzz.cpp ;
+webcpp.compile-fail ubjson_negative_view_temporary : negative/view_temporary.cpp ;
+webcpp.compile-fail ubjson_negative_document_rvalue : negative/document_rvalue.cpp ;
+webcpp.compile-fail ubjson_negative_cursor_temporary : negative/cursor_temporary.cpp ;
+webcpp.compile-fail ubjson_negative_integer_bool : negative/integer_bool.cpp ;
+webcpp.compile-fail ubjson_negative_encoder_char : negative/encoder_char.cpp ;
+webcpp.compile-fail ubjson_negative_encoder_bool : negative/encoder_bool.cpp ;
+webcpp.compile-fail ubjson_negative_mapping_char : negative/mapping_char.cpp ;
+webcpp.compile-fail ubjson_negative_mapping_collision : negative/mapping_collision.cpp ;
+webcpp.compile-fail ubjson_negative_mapping_multimap : negative/mapping_multimap.cpp ;
+webcpp.run ubjson_grammar : grammar.cpp ;
+webcpp.run ubjson_streaming : streaming.cpp ;
+webcpp.run ubjson_cursor : cursor.cpp ;
+webcpp.run ubjson_views : views.cpp ;
+webcpp.run ubjson_encoder : encoder.cpp ;
+webcpp.run ubjson_allocation : allocation.cpp : : native ;
+webcpp.run ubjson_differential : differential.cpp ;
+webcpp.run ubjson_fuzz_smoke : fuzz_smoke.cpp fuzz.cpp ;
+webcpp.run ubjson_fuzz_encoder : fuzz_encoder.cpp ;
+webcpp.run ubjson_mapping : mapping.cpp ;
+webcpp.run ubjson_serializer : serializer.cpp ;
+webcpp.run ubjson_bridge : bridge.cpp ;
+webcpp.run ubjson_property : property.cpp ;
+webcpp.run ubjson_codecs : codecs.cpp ;

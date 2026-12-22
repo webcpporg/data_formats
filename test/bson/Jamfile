@@ -1,0 +1,84 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import regex ;
+import webcpp ;
+
+# The optional Codecs target is a requirement so that codecs.hpp is checked
+# alone too.
+project : requirements <library>/webcpp/data_formats//bson <library>/webcpp/data_formats//bson_codecs ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+
+webcpp.compile bson_config : config.cpp ;
+webcpp.compile bson_config_no_exceptions : config.cpp : <exception-handling>off ;
+webcpp.compile bson_config_all_off : config.cpp : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_BSON_ALL_OFF ;
+webcpp.compile bson_config_developer_defined : config.cpp : <define>WEBCPP_DATA_FORMATS_BSON_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_BSON_DEVELOPER_DEFINED ;
+webcpp.compile bson_ranges : ranges.cpp ;
+webcpp.compile bson_concepts : concepts.cpp ;
+webcpp.compile-fail bson_negative_view_temporary : negative/view_temporary.cpp ;
+webcpp.compile-fail bson_negative_view_owner : negative/view_owner.cpp ;
+webcpp.compile-fail bson_negative_cursor_temporary : negative/cursor_temporary.cpp ;
+webcpp.compile-fail bson_negative_wire_cursor_temporary : negative/wire_cursor_temporary.cpp ;
+webcpp.compile-fail bson_negative_forward_sink : negative/forward_sink.cpp ;
+webcpp.compile-fail bson_negative_mutable_key : negative/mutable_key.cpp ;
+webcpp.compile-fail bson_negative_integer_bool : negative/integer_bool.cpp ;
+webcpp.compile-fail bson_negative_sequence_root : negative/sequence_root.cpp ;
+webcpp.compile-fail bson_negative_float_field : negative/float_field.cpp ;
+webcpp.compile-fail bson_negative_char_field : negative/char_field.cpp ;
+webcpp.compile-fail bson_negative_integer_key : negative/integer_key.cpp ;
+webcpp.compile-fail bson_negative_char_array_input : negative/char_array_input.cpp ;
+webcpp.compile-fail bson_negative_char_array_throwing : negative/char_array_throwing.cpp ;
+
+# Normative grammar: every type, every boundary, every error with its offset.
+webcpp.run bson_grammar : grammar.cpp ;
+# The push parser: splits, truncations, one-byte writes, resets and failures.
+webcpp.run bson_streaming : streaming.cpp ;
+# The pull cursor and its wire::event_cursor adapter.
+webcpp.run bson_cursor : cursor.cpp ;
+# Borrowed views: indexes, intervals, accessors, PMR and fixed storage, limits.
+webcpp.run bson_views : views.cpp ;
+# The validating push encoder and its sinks. Its 16 MiB policy case needs more
+# than Emscripten's fixed default heap of 16 MiB, so the heap may grow there.
+webcpp.run bson_encoder : encoder.cpp : <toolset>emscripten:<linkflags>-sALLOW_MEMORY_GROWTH=1 ;
+# Generated documents: round trips and agreement of parser, cursor and views.
+webcpp.run bson_differential : differential.cpp ;
+# The Wire binding: shared records through every typed path, exact bytes,
+# closed records, ranges, text and bytes, Boost destinations.
+webcpp.run bson_mapping : mapping.cpp ;
+# The pull serializer: buffer sizes, zero capacity, reuse, sticky failures.
+webcpp.run bson_serializer : serializer.cpp ;
+# Generic events into the push encoder: exact copies and refusals.
+webcpp.run bson_bridge : bridge.cpp ;
+# Typed properties over deterministic random values.
+webcpp.run bson_property : property.cpp ;
+# The optional WebCPP Codecs integration.
+webcpp.run bson_codecs : codecs.cpp ;
+# Global allocation counts; it replaces operator new, so it runs natively only.
+webcpp.run bson_allocation : allocation.cpp allocation_support/hooks.cpp : : native ;
+# Fuzz entries, built alone, and their deterministic smoke runs.
+webcpp.compile bson_fuzz : fuzz.cpp ;
+webcpp.compile bson_fuzz_encoder : fuzz_encoder.cpp ;
+webcpp.run bson_fuzz_smoke : fuzz_smoke.cpp fuzz.cpp ;
+webcpp.run bson_fuzz_encoder_smoke : fuzz_encoder_smoke.cpp fuzz_encoder.cpp ;
+
+# The MongoDB BSON corpus of external/bson-corpus (CC BY-NC-SA 3.0 US, its
+# README.md), read through the optional Extended JSON adapter on every target.
+# Its directory is named with forward slashes and the define quoted whole, as
+# lexical's test/Jamfile does; webcpp.data gives WASI the directory, and node
+# reads the host's files. A first argument or the environment variable
+# WEBCPP_DATA_FORMATS_BSON_CORPUS names another directory.
+path-constant BSON_CORPUS : external/bson-corpus ;
+.bson-corpus = [ regex.replace $(BSON_CORPUS) "\\\\" "/" ] ;
+.bson-corpus-files = [ glob external/bson-corpus/*.json ] ;
+webcpp.run bson_corpus : corpus.cpp
+  : <library>/webcpp/data_formats//bson_extended_json
+    <define>"\"WEBCPP_TEST_DATA_FORMATS_BSON_CORPUS=\\\"$(.bson-corpus)\\\"\""
+    <dependency>$(.bson-corpus-files)
+    [ webcpp.data $(BSON_CORPUS) ] ;
+
+# Syntax, wrapper validation, exact Decimal128 and encoder error handling.
+webcpp.run bson_extended_json : extended_json.cpp
+  : <library>/webcpp/data_formats//bson_extended_json ;

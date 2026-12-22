@@ -1,0 +1,10 @@
+94d5010a14d6ff5a4af6a5d7ffa1dcd7c85a4af6a5c70cff1dcd6500ffffffffffffffff
+type 1, 2 data bytes
+type -1, 4 data bytes: 1514862245 s, 0 ns
+type -1, 8 data bytes: 1514862245 s, 678901234 ns
+type -1, 12 data bytes: -1 s, 500000000 ns
+last: -500000000 ns from the epoch
+validated: invalid_timestamp at offset 0
+opaque: 8 data bytes kept
+82a477686174a4626f6f74a26174d7ff000000146553f100
+boot at 1700000000 s + 5 ns

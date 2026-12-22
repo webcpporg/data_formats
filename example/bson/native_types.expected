@@ -1,0 +1,15 @@
+document of 181 bytes
+  _id      ObjectId         12 bytes at offset 9
+  at       UTC datetime     8 bytes at offset 25
+  op       timestamp        8 bytes at offset 37
+  price    decimal128       16 bytes at offset 52
+  pattern  regex            10 bytes at offset 77
+  uuid     binary           21 bytes at offset 93
+  filter   code with scope  38 bytes at offset 122
+  low      min key          0 bytes at offset 165
+  high     max key          0 bytes at offset 171
+  missing  null             0 bytes at offset 180
+at 1700000000000 ms, op 1700000000.3, /^a.*z$/im, code "x > limit" with 1 scope variable
+generic copy: ok, identical 1
+record, closed: unknown_field
+record, own bytes: ok, at 1700000000000, op 1700000000, equal ids 1

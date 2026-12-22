@@ -1,0 +1,173 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#ubjson-mapping]
+== Application types
+
+The mapping binds UBJSON to WebCPP Wire, the format-independent schema
+shared with Bencode, CBOR and the other formats: a type described once with
+Boost.Describe is read and written by every format, each in its own
+encoding. `webcpp/data_formats/ubjson/adapters.hpp` (included by `webcpp/data_formats/ubjson.hpp`)
+holds the binding, typed parsing, projection, the generic event bridge and
+the serializer.
+
+[#ubjson-mapping-shapes]
+=== Shapes and leaves
+
+[cols="2,3,3",options="header"]
+|===
+|{cpp} type |Written as |Read from
+|described record |a counted object `+{#n+` in declaration order, keys without `S` |any object; closed: every described key exactly once
+|sized range (vector, deque, Boost.Container, Boost.MultiIndex) |a counted array `+[#n+` |any array, `+[$t#n+` included
+|range without a size (`std::forward_list`) |an unsized array `[`...`]` |any array
+|map with `std::string` keys |a counted object in iteration order |any object; a repeated key is refused by the container (`sink_rejected`)
+|`bool` |`T` or `F` |`T`, `F`
+|integers of 8 to 64 bits |the smallest marker; `H` above the int64 range |`i U I l L` with a range check; `H` when its value is an integer
+|`std::byte` |an integer from 0 to 255 (`U`) |an integer from 0 to 255
+|`float`, `double` |`d`, `D` (the width is kept) |`d` or `D`; `float` takes `D` only when nothing is lost
+|`std::string` |`S` (valid UTF-8) |`S` or `C`
+|`std::vector<std::byte>` |binary data: `+[$U#n+` and the bytes |any array of integers from 0 to 255; `+[$U#n+` is its compact form
+|===
+
+`char`, `wchar_t` and the other character types, integers wider than 64
+bits, `long double`, `std::vector<bool>`, maps with non-string keys and
+multimaps are excluded at compile time (tests `concepts` and
+`negative_mapping_*`). A record whose renamed members
+collide is excluded too. Text and binary stay distinct: `std::string`
+refuses an array and `std::vector<std::byte>` refuses a string, both with
+`type_mismatch`; a `std::vector<std::uint8_t>` is an array of numbers.
+
+High-precision numbers convert by value, never by rounding: `"1.0e1"` is 10,
+`"0.5"` is `unsupported_value` for an integer, and a value beyond the
+destination is `integer_overflow`. Integers never convert to floats and
+floats never to integers (`type_mismatch`). A NaN keeps its payload; a
+`float` destination refuses a `D` value it cannot hold exactly
+(`unsupported_value`). On output, infinity and NaN follow the encoder's
+`non_finite` policy, which refuses them by default.
+
+[#ubjson-mapping-read]
+=== Reading
+
+`codecs::decode_into(fmt, input, out)` reads exactly one root, optionally surrounded
+by no-op bytes, directly into the destination: the push parser drives
+`wire::typed_reader` through `adapters::wire_handler`, and no index or
+intermediate value is built. `parser_for<T>` is the same parser for input
+that arrives in pieces; it can be reset to read the next root into the same
+destination.
+
+[source,cpp]
+----
+include::{examples}/ubjson/manifest.cpp[tag=parser_for,indent=0]
+----
+
+A cursor drives the same typed reader through the generic pump, and
+`adapters::project` converts a value of a live index without reparsing:
+
+[source,cpp]
+----
+include::{examples}/ubjson/manifest.cpp[tag=cursor,indent=0]
+----
+
+[source,cpp]
+----
+include::{examples}/ubjson/manifest.cpp[tag=project,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/manifest.expected[]
+----
+
+All three paths accept the same inputs and produce the same values (tests
+`mapping` at every split, `property`, `fuzz_smoke`). `codecs::decode_into`,
+`parser_for` at any split and the cursor also report the same error, the
+last two at the same offset: they meet the values in the same order. The
+parser delivers string and key fragments as they arrive, but when the
+destination refuses a fragment the error waits for the value's last
+fragment, so a payload that turns out truncated or invalid reports its
+grammar error whatever the split, as the cursor does. `parse_view`
+validates the whole input before projecting, so it reports a grammar error
+even after a value the destination would refuse. Records are closed: a
+missing, unknown or repeated key is `missing_field`, `unknown_field` or
+`duplicate_key`, unless
+`wire::project_options{.unknown = wire::unknown_keys::ignore}` skips unknown
+keys. A failed `codecs::decode_into` can leave a partial record.
+A sequence or map root is cleared first and can keep a prefix of
+complete entries after a failure.
+
+A record's binary member is filled one element at a time by typed parsing:
+the typed reader's leaf conversion has no per-value state, so a `+[$U#n+`
+array arrives as its begin event, one integer per byte and its end. View
+projection copies the payload of `+[$U#n+` at once; prefer it for large binary
+values (see <<ubjson-benchmarks>>).
+
+[#ubjson-mapping-write]
+=== Writing
+
+`codecs::encode(fmt, value)` returns the complete encoding, written by the pull
+serializer; `serializer` writes the same bytes into caller buffers. Records
+and sized ranges are counted containers, ranges without a size are unsized,
+integers use the smallest marker, and `std::vector<std::byte>` is `+[$U#n+`.
+Map entries follow the map's iteration order, so a `std::unordered_map` with
+several entries has no fixed byte order; use `std::map` when the bytes must
+be reproducible.
+
+[#ubjson-bridge]
+=== Generic events and the bridge
+
+Each native event maps to `wire::event` (`event::to_wire()`): `Z T F`,
+integers, floats (width and bits), strings and keys (text), and containers
+(the declared count, and the optimized type in `subtype`). `C` is a
+one-character text. A high-precision number with an integral spelling is an
+`integer` event when its value lies from -2^64^ to 2^64^-1, the range of
+every format's generic integers, so `"-0"` reads as 0 everywhere, and a
+`decimal` event with its spelling beyond that range; any other `H` is
+`native` with subtype `'H'`. No-op bytes reach no Wire consumer.
+
+`adapters::event_writer` writes generic events into the encoder for
+`wire::forward`. It declares what UBJSON represents exactly: counted or
+unsized containers, null, booleans, integers of any sign and 64-bit
+argument (`H` below -2^63^ or above 2^63^-1), decimals, floats of width 32 and
+64, text, byte strings (as `+[$U#n+`), native `H` and native `N` (a no-op
+byte). Undefined, tags,
+extensions, fragments, floats of width 16, other native subtypes and
+anything but text at a key position are refused with
+`wire::errc::unsupported_value`, writing nothing.
+
+[source,cpp]
+----
+include::{examples}/ubjson/bridge.cpp[tag=forward,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/bridge.expected[]
+----
+
+The writer receives the container's optimized type and count. Optimized arrays
+and objects keep their marker, including nested `+[$U#n+` byte arrays.
+A plain integer takes the smallest marker. An integral `H` can lose its
+original spelling, and a `C` outside an optimized container becomes a
+one-character `S`. No-op bytes are dropped.
+
+[#ubjson-codecs]
+=== WebCPP Codecs
+
+`webcpp/data_formats/ubjson/codecs.hpp`, with the target `/webcpp/data_formats//ubjson_codecs`,
+specializes `webcpp::codecs::value_codec` for `ubjson::format`. A counting
+pass sizes the output exactly; the serializer writes it into the span;
+`decode<T>` builds a fresh value. Both decoding operations reject trailing
+bytes other than no-ops and report mapping errors.
+
+[source,cpp]
+----
+include::{examples}/ubjson/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/ubjson/codecs.expected[]
+----

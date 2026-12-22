@@ -1,0 +1,7 @@
+# The standard library declares replacement allocation functions with implementation-specific
+# reserved parameter names. Application definitions use portable names; those names are not ABI.
+# This exception applies only to this allocation-hook translation unit.
+---
+InheritParentConfig: true
+Checks: >
+  -readability-inconsistent-declaration-parameter-name

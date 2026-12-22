@@ -1,0 +1,102 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-introduction]
+== Introduction
+
+BSON is the binary document format of MongoDB, specified at
+https://bsonspec.org/spec.html[bsonspec.org] as version 1.1. A BSON value is
+always a document: an int32 length, a list of elements and a terminating zero
+byte. Each element is a type byte, a zero-terminated name and a payload whose
+size is either fixed by the type or declared by another int32 length. Every
+length precedes what it measures, field order is meaningful, and a document
+may repeat a name.
+
+This library reads and writes BSON 1.1 exactly. It keeps every type of the
+specification, the deprecated ones included, preserves field order, repeated
+names, double bits, decimal128 bits and every binary subtype, and refuses
+malformed input with a stable error and the absolute offset where the
+problem lies. It is header-only {cpp}23 on Boost 1.93 and builds on
+WebCPP Wire for the parts every data format shares: application records, events, cursors and incremental output.
+
+[cols="2,3,2",options="header"]
+|===
+|When you need to |Use |Example
+|Validate and navigate stable bytes without copying |`parse_view`, `value_view` |<<bson-quick-start,Quick start>>
+|Handle fragments as a socket delivers them |`basic_parser<Handler>` |<<bson-streaming,Streaming>>
+|Pull events from a complete buffer, or several documents in a row |`cursor`, `wire_cursor` |<<bson-streaming,Streaming>>
+|Write a document into caller storage or a container |`encoder<Sink>` |<<bson-native-types,Native types>>
+|Read or write application records, sequences and maps |`codecs::decode_into`, `adapters::project`, `codecs::encode`, `serializer` |<<bson-mapping,Mapping>>
+|Copy events from any Wire cursor into BSON |`adapters::event_writer` with `wire::forward` or `adapters::forward` |<<bson-native-types,Native types>>
+|Integrate with WebCPP Codecs |`codecs::encode`, `codecs::decode<T>`, `codecs::decode_into` |<<bson-codecs,Codecs>>
+|===
+
+[#bson-quick-start]
+== Quick start
+
+Place this library at `libs/data_formats` in the WebCPP superproject with the Wire
+library at `libs/wire`. The target `/webcpp/data_formats//bson` supplies
+`<webcpp/data_formats/bson.hpp>`; the optional `<webcpp/data_formats/bson/codecs.hpp>` uses
+`/webcpp/data_formats//bson_codecs`, which also needs Codecs and Secure. Run an example
+with the superproject's B2 configuration:
+
+[source,bash]
+----
+b2 libs/data_formats/example/bson//bson_quick_start.output
+----
+
+The program writes the document `{"a": int32(42)}` into caller storage,
+indexes it, reads the value back, does the same through a described record,
+and shows how a wrong length is reported.
+
+[source,cpp]
+----
+include::{examples}/bson/quick_start.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/quick_start.expected[]
+----
+
+The twelve bytes are the length 12, the type byte `0x10` (int32), the name
+`a` and its terminator, the value 42 in little-endian order and the
+document's terminator. A length of 13 claims one byte more than the input
+holds: `document_overrun` at offset 0, before anything inside is read.
+
+[#bson-api]
+== The native API in one page
+
+One resumable recognizer, `detail::machine`, examines BSON and returns after
+at most one native event. Every reader steps it, so the parser, the cursor
+and the views accept exactly the same documents and report the same error at
+the same offset:
+
+* `basic_parser<Handler>` pushes events to named callbacks as input arrives
+  in fragments of any size;
+* `cursor` pulls native events from a complete buffer, with explicit
+  `framing::single` or `framing::sequence`; `wire_cursor` presents the same
+  events as `wire::event` for generic algorithms;
+* `parse_view` checks a whole document and builds an index of one 24-byte
+  record per value, from a memory resource or caller storage;
+* `encoder<Sink>` writes a document into a seekable sink and checks every
+  operation; `serializer` and `codecs::encode` write application values through
+  Wire, sizing the document first.
+
+The native events (`bson::event`) are: `document_begin` and `document_end`
+(the root, an embedded document, or the scope of a code with scope),
+`array_begin` and `array_end`, `key` (an element name, possibly in
+fragments), `scalar` (every fixed-width or valueless value), `text` (string,
+JavaScript and symbol content, possibly in fragments), `binary`,
+`regex_pattern` and `regex_options`, `db_pointer_namespace` and
+`db_pointer_id`, and `code_with_scope_begin` and `code_with_scope_end`.
+Every event carries its element type, its depth, the absolute offsets of its
+element and value, and its payload borrowed from the input.
+
+Errors are `bson::errc` values in the category `webcpp.bson`. Readers that
+return a `bson::result<T>` give a `diagnostic`: the code and the absolute
+offset documented for it. The parser and the cursor give the same pair
+through `last_error()` or `error()` and `error_offset()`.

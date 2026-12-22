@@ -1,0 +1,51 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+#
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//data_formats ;
+webcpp.targets native wasip2 wasip3 emscripten ;
+
+webcpp.headers-alone data_formats : ../include : :
+    <library>/webcpp/data_formats//bson_extended_json
+    <library>/webcpp/data_formats//csv_codecs
+    <library>/webcpp/data_formats//cbor_wire
+    <library>/webcpp/data_formats//cbor_boost_json
+    <library>/webcpp/data_formats//cbor_document ;
+
+webcpp.compile config : config.cpp ;
+webcpp.compile config_no_exceptions : config.cpp : <exception-handling>off ;
+webcpp.compile config_all_off : config.cpp
+    : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_ALL_OFF ;
+webcpp.compile config_developer_defined : config.cpp
+    : <define>WEBCPP_DATA_FORMATS_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_DEVELOPER_DEFINED ;
+
+webcpp.run recognition_contracts : recognition_contracts.cpp :
+    <library>/webcpp/data_formats//bencode
+    <library>/webcpp/data_formats//csv ;
+
+webcpp.run internal_contracts : internal_contracts.cpp :
+    <library>/webcpp/data_formats//bencode
+    <library>/webcpp/data_formats//csv ;
+
+local contract-libraries =
+    <library>/webcpp/data_formats//bencode_codecs
+    <library>/webcpp/data_formats//bson_codecs
+    <library>/webcpp/data_formats//cbor_codecs
+    <library>/webcpp/data_formats//cbor_wire
+    <library>/webcpp/data_formats//csv_codecs
+    <library>/webcpp/data_formats//message_pack_codecs
+    <library>/webcpp/data_formats//ubjson_codecs ;
+
+webcpp.run reuse : reuse.cpp : $(contract-libraries) ;
+webcpp.run family_contracts : family_contracts.cpp : $(contract-libraries) ;
+
+build-project bencode ;
+build-project cbor ;
+build-project message_pack ;
+build-project bson ;
+build-project ubjson ;
+build-project csv ;

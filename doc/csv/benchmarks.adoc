@@ -1,0 +1,41 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-benchmarks]
+== Earlier measurements for CSV
+
+These figures describe the earlier standalone implementation. Operation
+names in the archived data identify the paths measured at that revision.
+The unified library needs a new run before comparing its performance.
+
+`bench/csv/native.cpp` times every path over two deterministic tables of 20,000
+described records (splitmix64, seed `0x6373762D62656E63`): `plain`, which
+needs no quotes, and `quoted`, where 30% of the notes need quotes and
+doubled quotes. `bench/csv/README.md` has the exact release build command
+(`-std=c++23 -O3 -DNDEBUG`) and the raw results. Only release builds were
+measured, on an Apple M5 Max with macOS 27.0 and Apple clang 21.0.0;
+Linux, WebAssembly and Windows timings are unavailable, as they were not
+measured.
+
+[cols="3,2,2",options="header"]
+|===
+|Operation (plain table) |MB/s |ns per record
+|push parser, one write |696.1 |86.4
+|native cursor |594.2 |101.2
+|Wire cursor through `wire::drive` |509.9 |117.9
+|index with a memory resource |530.8 |113.3
+|index into caller storage |584.2 |102.9
+|`parse_into` a vector of records |333.3 |180.4
+|`adapters::project` of a built index |943.2 |63.7
+|native encoder, field by field |461.9 |130.2
+|`adapters::write` through Wire |420.3 |143.0
+|`serialize` |365.0 |164.7
+|`codecs::encode`, counting then writing |260.6 |230.7
+|===
+
+The Wire cursor takes about 17% more time than the native one, the cost of
+the generic event and the pump. The typed paths convert two numbers and
+copy two strings per record, which the native loops leave to the caller.

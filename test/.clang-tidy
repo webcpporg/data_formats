@@ -1,0 +1,6 @@
+# A failing assertion on a checked value or an allocation failure must fail
+# the test process. Production headers remain checked by the lint aggregate.
+InheritParentConfig: true
+CheckOptions:
+  - key: bugprone-exception-escape.CheckMain
+    value: 'false'

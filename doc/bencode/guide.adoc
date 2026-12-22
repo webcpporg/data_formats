@@ -1,0 +1,201 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bencode-overview]
+== What Bencode carries
+
+Bencode is the compact wire format introduced for BitTorrent. A torrent file
+describes content, including file sizes and piece hashes. The distributed
+hash table (DHT) exchanges Bencoded queries and replies to locate peers.
+The bytes of a value may themselves identify it. For example, BitTorrent v1
+computes the info hash over the exact encoded `info` dictionary in a torrent.
+
+https://www.bittorrent.org/beps/bep_0003.html[BEP 3] defines four kinds.
+A value can nest inside a list or serve as a dictionary entry's value.
+
+[cols="1,1,2,4",options="header"]
+|===
+|Wire kind |View kind |Example |How to read it
+|Integer |integer |`i-42e` |Signed decimal between markers. No width is imposed by the format.
+|Byte string |byte_string |`3:abc` |The decimal length precedes a colon and exactly that many bytes.
+|List |array |`li1e0:e` |The elements are the integer one and an empty byte string.
+|Dictionary |object |`d4:spaml1:a1:bee` |The key `spam` maps to a two-element array.
+|===
+
+An integer has at least one digit. Only zero itself may begin with zero.
+A plus sign, a fraction and negative zero are invalid. A length counts bytes.
+After the colon a zero byte, a colon and the letter `e` are ordinary payload
+bytes. Arrays and objects end at an `e` between items. Their element counts
+become known at the end.
+
+The strict profile requires minimal length spelling, a single root and
+strictly increasing dictionary keys. Compare the raw key payloads as unsigned
+bytes. If one key is a prefix of another, the shorter key sorts first. These rules reject duplicate keys.
+The format leaves field meanings to the protocol. In particular, a torrent's
+text fields have encoding rules and its piece hashes are binary.
+
+https://www.bittorrent.org/beps/bep_0005.html[BEP 5] defines DHT messages.
+https://www.bittorrent.org/beps/bep_0010.html[BEP 10] describes peer extensions,
+including the context for https://www.bittorrent.org/beps/bep_0009.html[BEP 9]
+metadata transfers. A metadata header can have a raw suffix.
+https://www.bittorrent.org/beps/bep_0044.html[BEP 44] adds signing rules for
+DHT items. https://www.bittorrent.org/beps/bep_0052.html[BEP 52] defines v2
+metadata and the SHA-256 info hash. Framing, hashing, signatures and protocol
+validation belong to the application.
+
+[#bencode-start]
+== Read a file entry
+
+Use a {cpp}23 compiler and Boost 1.93.0. Place this library in
+`libs/data_formats` inside the WebCPP superproject, with the dependency versions
+it records. The main target `/webcpp/data_formats//bencode` supplies
+`webcpp/data_formats/bencode.hpp`. Individual headers let readers include just the features
+they use. The B2 example, test and documentation projects all select the
+optional Codecs target. Check out Codecs and Secure before running them.
+Run the first example with the superproject's B2 configuration.
+
+[source,bash]
+----
+b2 libs/data_formats/example/bencode//bencode_inspect.output
+----
+
+The index below needs five records, one for the object, two keys and two
+values. One frame is sufficient while reading the open dictionary. The
+second input shows how to keep the spelling when a requested conversion
+overflows. The last input is truncated.
+
+[source,cpp]
+----
+include::{examples}/bencode/inspect.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/inspect.expected[]
+----
+
+`get_integer()` requires an integer node. It gives the original signed
+decimal without the delimiters. `try_to_number<T>()` checks the kind and the
+range, including sign, and consumes all digits. It never converts a byte
+string of digits. These operations allocate no memory. The checked
+conversion takes at most linear time. The caller can retry with a wider
+type or use the text directly. With exceptions enabled, `to_number<T>()`
+throws a Boost.System exception on failure.
+
+[#bencode-storage]
+== Choose how to read
+
+[cols="2,3,3",options="header"]
+|===
+|API |Use when |Resource or lifetime
+|`validate_canonical` |Checking one complete input |Container frames, no index
+|`views::find_view` |Selecting one top-level field and validating the whole input |Result borrows input only
+|`parse_view` |Navigating a complete validated document repeatedly |Retain the input and index
+|`views::inspect_view` |Investigating a length such as `03:abc` |Same index contract, flags nonminimal lengths
+|`basic_parser<Handler>` |Processing fragments and custom events |Handler consumes each slice before returning
+|`cursor` |Pulling the events of a complete buffer one at a time, or a sequence of messages |Retain the input. No callback and no dynamic memory
+|`parser_for<T>` |Decoding application records over multiple writes |Destination outlives parser use
+|`codecs::decode_into` |Decoding a complete input directly |Caller supplies a separate writable destination
+|===
+
+`be::parse_view` and `be::views::parse_view` name the same overloads.
+Pass a stable, contiguous range of bytes, such as a `be::byte_view`.
+`document_view` owns its growable index or binds the supplied index slots.
+Either way, keep the original bytes unchanged and alive. Moving the document
+invalidates its node handles and iterators. Reacquire them from the destination.
+An extracted span or decimal string view borrows its characters directly and
+can survive index destruction. Protect the input against concurrent writes.
+
+`encoded_bytes()` includes the markers or the byte length prefix.
+`payload_bytes()` gives just the integer spelling or the string payload and
+is empty for containers. `source_range()` identifies a half-open interval
+relative to the input passed to that parse. Use the node kind to distinguish
+an empty byte string from a container. `as_text` performs no Unicode check.
+
+Arrays and objects provide forward traversal. Looking up an array position
+walks preceding siblings. A key search may visit every member. A caller making
+many lookups can project records into its own index. An inspection result
+reports `is_canonical()` and `first_noncanonical()` for a subtree. Inspection
+preserves redundant length digits and still checks integer spelling and key order.
+
+=== Estimate index storage
+
+Count one record for each value, including the root and nested containers,
+and one for each key. A byte string occupies one record regardless of its
+length. Closing delimiters need no records. For inputs of a familiar shape,
+set `parse_options::initial_index_capacity` to the estimated record count.
+The default of zero leaves sizing to the library.
+
+For a growable array or object root, `parse_view` and `views::inspect_view`
+reserve space on the first insertion. They cap a positive estimate at the
+smallest of the input byte count, `limits.max_document_size`,
+`limits.max_tokens` and the vector's maximum size. The index grows if needed.
+A high estimate can exhaust a small arena even when the final index would fit.
+A scalar root requests just one slot. Fixed tables, `views::find_view` and
+event readers ignore the estimate.
+
+The compact strict index uses 12 bytes per record when its offsets, jumps
+and counts fit. With room in the table, it can append a complete validated
+scalar or key in one step. Wider tables and inspection can use more memory.
+Allow for unused capacity and for both allocations during growth.
+In a debug build of the MSVC standard library, whose checked iterators are
+on by default, the vector that holds a growable index also requests a small
+block of the resource when it is built and each time the document moves.
+Bencode first requests and releases a block of the same size and alignment
+before construction and before each move into the result. The same check
+precedes construction of the encoder's growable key storage. With exceptions
+enabled, a resource that always refuses reports `allocation_failure`.
+The check cannot reserve a block. If the resource accepts the check but
+refuses the actual proxy, the standard library terminates the process in a
+`noexcept` constructor or move. Moving a document after it was returned can
+also terminate on exhaustion. This limitation applies only to MSVC with
+checked iterators. A monotonic resource retains even the released blocks.
+
+For a growable table, pass a pointer to a
+https://en.cppreference.com/w/cpp/memory/memory_resource.html[standard memory resource]
+as the second argument to `parse_view` or `views::inspect_view`, or as
+the third argument after the options. The caller owns the resource.
+Destroy the document before releasing its arena. The resource applies to the
+index alone. A null pointer is invalid. With exceptions enabled, both functions
+translate a resource's `std::bad_alloc` into a result with error code
+`errc::allocation_failure` at `stage::index`. For predictable failure
+in either build, provide fixed slots and frames as in the first example.
+Insufficient space gives `workspace_exhausted`.
+
+[#bencode-torrent]
+== Extract and update torrent metadata
+
+`find_view` checks the entire input before publishing the field. Give the
+original `encoded_bytes()` of `info` to the application's hash function.
+This includes both dictionary delimiters and excludes the key `4:info`.
+A recoverable prefix or an inspection warning is insufficient for this use.
+
+The example reads up to 4096 bytes from a file or standard input. B2 supplies
+`example/torrent.input`, an original v1 single-file fixture for `a.txt`.
+Its content is the ASCII text `Example 51` followed by a line feed. The one
+piece digest contains an embedded zero. The reserved tracker name is never
+contacted. The program extracts the input to the hash function and counts
+20-byte hashes. A full torrent validator would also check piece geometry
+and each required protocol field.
+
+The example estimates nine records for this fixture's `info` dictionary.
+The object itself takes one, and its four key-value pairs take two each.
+Additional fields can grow the index without changing the estimate.
+
+[source,cpp]
+----
+include::{examples}/bencode/torrent.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/torrent.expected[]
+----
+
+The new filename changes the bytes covered by the info hash. Recompute the
+hash for the new torrent. Because the program replaces a value at an existing
+key, it can preserve all other bytes with a prefix and suffix copy. Replacing
+a field outside `info`, such as `announce`, can preserve the exact info hash.

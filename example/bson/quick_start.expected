@@ -1,0 +1,5 @@
+encoded: 0c 00 00 00 10 61 00 2a 00 00 00 00
+a is int32: 1, value 42, at offset 7
+serialized: 0c 00 00 00 10 61 00 2a 00 00 00 00
+decode_into: ok, a = 42
+length 13: document_overrun at offset 0

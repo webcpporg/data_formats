@@ -1,0 +1,10 @@
+# The standard library declares the replaceable allocation functions with
+# implementation-specific reserved parameter names (libc++'s __sz), which a
+# program's own definitions cannot portably repeat; their names are not ABI.
+# readability-inconsistent-declaration-parameter-name reports each definition
+# against that declaration, so it is off for this translation unit alone, the
+# one that replaces them.
+---
+InheritParentConfig: true
+Checks: >
+  -readability-inconsistent-declaration-parameter-name

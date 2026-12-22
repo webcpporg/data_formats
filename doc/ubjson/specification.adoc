@@ -1,0 +1,94 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#ubjson-specification]
+== Specification status
+
+The normative text is Draft 12 as kept in the specification repository
+(`spec12`, commit `b3037c8`). Where it differs from the pages published on
+ubjson.org (which still allow `N` as an optimized type), the repository
+wins. There is no official Draft 12 binary corpus: the vectors of the tests
+are written from the specification text, the jsoncons 1.10.0 test suite
+serves as a second reading, and every place where this library and jsoncons
+differ is pinned by a test.
+
+[cols="1,2,1,1,1,2,1",options="header"]
+|===
+|Section |Construct |Grammar |Cursor and views |Encoder |Tests |Oracle
+|Values |`Z`, `T`, `F` |yes |yes |yes |`grammar` V01 to V03, `encoder` |spec text
+|Values |`i U I l L` big-endian, non-minimal accepted |yes |yes |smallest marker |`grammar` V04 to V16, `encoder`, `bridge` |spec text, jsoncons J20
+|Values |`d D`, every bit pattern |yes |yes |width kept, non-finite policy |`grammar` V17 to V21, `encoder`, `mapping` |jsoncons J18, J19
+|Values |`H` with the JSON number grammar, empty refused |yes |yes, exact conversion |grammar checked |`grammar` V22 to V25 and E38 to E47, `views`, `mapping` |spec text, jsoncons J11
+|Values |`C` from 0 to 127 |yes |yes |yes |`grammar` V26 to V28, E26, E27 |jsoncons J12
+|Values |`S` with UTF-8 checked, NUL allowed |yes |yes |checked before writing |`grammar` V29 to V37, E19 to E25 |jsoncons J13, J16
+|Lengths |`i U I l L` only, negative refused, budgets before allocation |yes |yes |smallest marker |`grammar` E11 to E18, E49, E52 |jsoncons J14
+|Containers |`[ ]`, `{ }`, keys without `S` |yes |yes |yes |`grammar` V40 to V70, E35 to E37 |spec text
+|Optimized |`$` then `+#+`, type checked at header time, `N` refused |yes |yes |yes |`grammar` V44 to V63, E28 to E31, N08, N09 |jsoncons J6, J7, J10
+|Optimized |`Z T F` without payload, charged to budgets |yes |one index slot |yes |`grammar` V51 to V55, E48, `views` |jsoncons J8, J23
+|Optimized |`$[` and `${` nesting |yes |yes |yes |`grammar` V61 to V63, V75, V78 |jsoncons J9
+|Counted |a count ends the container; a parent's close stays the parent's |yes |yes |counts checked |`grammar` E32, E33, E56, E57, `encoder` |spec text
+|No-op |placement matrix of section 7 of the research note |yes |consumed silently |only where skipped |`grammar` N01 to N20, `encoder` |jsoncons J2 to J5
+|Excluded |Draft 8 and BJData markers, `+#[+` counts |refused |refused |never written |`grammar` E02, E55 |spec text
+|Framing |one root, then only no-op bytes; sequences in the cursor |yes |yes |one root |`grammar` E54, `cursor` |jsoncons J15
+|Limits |depth, sizes, elements, values, document |yes |yes |depth, output |`grammar` E48 to E53, `streaming`, `views` |jsoncons J23
+|Binary |`+[$U#n+` as binary data |yes |`as_binary()` |`uint8_array` |`views`, `mapping`, `codecs` |jsoncons J22
+|===
+
+[#ubjson-decisions]
+=== Decisions
+
+[cols="1,4",options="header"]
+|===
+|Question |Decision
+|`N` as optimized type |Refused at header time, also for a zero count (`invalid_container_type`). The repository text forbids it; the published page allows it.
+|`N` before and after the root |Skipped; a document of only `N` bytes is `incomplete`.
+|`N` in a counted container |Skipped and never counted as an element. After the last element of a counted container it belongs to the parent; the encoder refuses to write it there.
+|`N` at a key position or between a key and its value |Skipped. Inside an optimized container there is no position for it.
+|Integer markers on output |`U` for 0 to 255, `i` for -128 to -1, then `I`, `l`, `L`; lengths and counts `U`, `I`, `l`, `L`.
+|Unsigned values above 2^63^-1 |Written as `H` with the exact decimal spelling, never dropped; generic negative integers below -2^63^ likewise.
+|Float width |Kept: `float` is `d`, `double` is `D`, never narrowed or widened on output.
+|Infinity and NaN |Accepted on input with their bits. Refused on output by default; `non_finite::preserve` writes the bits, `non_finite::null` writes `Z` as Draft 12 says for infinity.
+|`H` into an integer |Exact by value: an integral value converts, any other is `unsupported_value`, a value beyond the type is `integer_overflow`. The spelling is kept by the views.
+|`C` |Read as one-character text; written only by an explicit `character()` call.
+|Trailing bytes |`trailing_data`, except no-op bytes.
+|Repeated keys |Kept by the views (the specification is silent); refused by records (`duplicate_key`) and by maps through their insertion (`sink_rejected`).
+|Container form of the mapping |Counted when the size is known, unsized otherwise; `std::vector<std::byte>` as `+[$U#n+`. The push encoder writes whatever header its caller declares.
+|Binary on input |Any array of integers from 0 to 255 fills `std::vector<std::byte>`; the typed reader's leaf interface has no per-value state, and `+[$U#n+` is an encoding of the same array.
+|Default limits |Depth 64, 2^24^ elements and values, 64 MiB strings and documents, 4096-byte numbers; all configurable.
+|===
+
+[#ubjson-interoperability]
+=== Interoperability with jsoncons 1.10.0
+
+jsoncons is the most complete {cpp} UBJSON implementation studied. Its
+encoder and decoder agree with this library on most inputs; the differences
+below come from reading its sources, and the decoder and encoder rows marked
+as tested are pinned by `grammar` and `encoder`.
+
+[cols="1,3,3",options="header"]
+|===
+|Row |jsoncons 1.10.0 |This library
+|J1 |The 20 Draft 12 bytes; others `unknown_type`. |The same set.
+|J2 |`N` before the root ends parsing without a value. |Skipped; the value is read (tested).
+|J3 |`N` in a counted array consumes an element. |Not counted (tested).
+|J4 |`N` between a key and its value leaves the key without value. |Skipped; the value is read (tested).
+|J5 |`N` at a key position is `key_expected`. |Skipped (tested).
+|J6 |The type after `$` is checked only when an element is read; `+[$A#U\x00+` is `[]`. |Checked at header time (tested).
+|J7 |`$N` accepted; the announced count yields nothing. |Refused (tested).
+|J8, J9, J10 |`$Z $T $F` without payload; `$[` and `${`; `$` without `+#+` refused. |The same.
+|J11 |`H` text unchecked: empty, `abc` or `01` accepted. |The JSON number grammar (tested).
+|J12, J13 |`C` above 127 refused; strings and keys UTF-8 checked. |The same.
+|J14 |Lengths `i U I l L` only, negative refused, `L` above `size_t` refused. |The same, with configurable budgets.
+|J15 |Trailing bytes ignored. |`trailing_data` (tested).
+|J16 |The marker is written before a string's UTF-8 check fails. |Checked before anything is written (tested).
+|J17 |`uint64` above 2^63^-1 is dropped while the parent's count grows. |Written as `H` (tested).
+|J18 |Infinity and NaN written as floats. |Refused by default (tested); configurable.
+|J19 |A double that float holds is written as `d`. |`D` (tested).
+|J20 |Smallest integer markers. |The same (tested).
+|J21 |Counted containers for known sizes. |The push encoder writes the caller's header (tested); the mapping writes counted containers for known sizes, as jsoncons does.
+|J22 |Byte strings written as `+[$U#n+` and read back as arrays of integers. |The same bytes; read as binary by `as_binary()` and `std::vector<std::byte>`, and as integers by any integer destination (tested).
+|J23 |Depth 1024, 2^24^ items, no string limit. |Depth 64 and the budgets of <<ubjson-limits>>.
+|===

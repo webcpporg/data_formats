@@ -1,0 +1,7 @@
+canonical in : 7b 23 55 01 55 01 61 5b 55 02 55 07 69 ff 5d
+canonical out: 7b 23 55 01 55 01 61 5b 55 02 55 07 69 ff 5d
+ok
+loose in     : 4e 5b 4c 00 00 00 00 00 00 00 05 5b 24 55 23 55 02 01 02 5d
+loose out    : 5b 55 05 5b 24 55 23 55 02 01 02 5d
+ok
+tag: unsupported_value, 0 bytes written

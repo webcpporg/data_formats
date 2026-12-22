@@ -1,0 +1,130 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-writing]
+== Writing
+
+[#bson-encoder]
+=== The push encoder
+
+BSON writes every length before what it measures, and the length is known
+only when the content ends. `encoder<Sink>` therefore writes a placeholder
+and patches it when a document, an array or a code with scope closes, and
+it patches a key's type byte when the key's value arrives, so names are
+never copied. The sink must satisfy `encoder_sink`, which is
+`wire::seekable_sink`: `span_sink` (caller storage, `insufficient_buffer`
+when full), `append_sink` (a growable container) and `count_sink` (sizing
+only) qualify. A forward-only sink such as `wire::packet_sink` is refused
+when the encoder type is formed, a compile-time error (see the negative
+test `negative/forward_sink.cpp`).
+
+The protocol: the first operation is `begin_document()`, the root; inside a
+document each value follows `key(name)`; inside an array values follow each
+other and the encoder generates the keys `"0"`, `"1"` and so on;
+`begin_code_with_scope(code)` is followed by exactly one document, the
+scope, and `end_code_with_scope()`. Every operation checks its place and its
+argument and writes complete bytes. A misplaced or invalid call is refused
+without repairing anything (`missing_key`, `unexpected_key`,
+`root_not_document`, `invalid_state`, `embedded_null`, `invalid_utf8`,
+`unsorted_regex_options`, the limits), and the first failure is returned by
+every later call until `reset()`. `done()` is true once the root has closed;
+`finish()` reports an unfinished root as `incomplete_document`.
+
+The output is canonical: exact lengths, booleans 0x00 or 0x01, the inner
+length of binary subtype 0x02, regex options in strictly ascending order
+(unsorted options are refused, never sorted), and double and decimal128
+bits written verbatim.
+
+[#bson-serializer]
+=== The pull serializer
+
+`serializer` writes an application value into caller buffers of any size,
+pausing anywhere, including inside a length or a payload. It is a thin
+wrapper of `wire::basic_serializer` over a forward-only `pull_encoder` and
+takes only documents as roots: a described record or a dynamic map. Because
+a forward-only output cannot be patched, the first `read` runs a checked
+sizing pass: it traverses the stable source once with the pull encoder in
+planning mode, which validates every operation exactly like the push
+encoder and records the length of every document and array in pre-order.
+The writing pass traverses the source again, emits each length from the
+table and checks it when its container closes. A source is a stable value
+that can be traversed twice, never a single-pass stream.
+
+Memory: one pending encoder operation at a time (headers copied, names,
+strings and binary data borrowed from the source) and the length table, one
+32-bit entry per document or array, the first 16 inline and the rest from
+`serialize_options::resource`. The table holds at most
+`max_document_size / 5` entries, because the plan stops at the size limit
+and every document takes at least five bytes.
+
+Contract: zero capacity while output is pending is
+`wire::errc::insufficient_buffer` without progress; a read before any
+`reset` is `invalid_state`; after completion reads succeed with nothing; a
+failure persists until `reset` and invalidates every byte produced so far.
+The source must stay alive and unchanged until `done()` or `reset`; a change
+between the passes is detected when a container closes (`invalid_state`),
+never written as a wrong length. Throwing `read` overloads exist when
+exceptions are enabled.
+
+`serialize_options::planned_size`, when set, receives the exact size of
+the document during the first read, so an output can be allocated or a
+length announced (an HTTP `Content-Length`, for example) before the bytes
+follow. `codecs::encode(fmt, value)` returns the complete document as
+bytes. `adapters::write(encoder, value)` writes the same bytes with the
+push encoder into any seekable sink.
+The tests check that both agree for buffers of 1, 2, 3, 7 and 4096 bytes.
+
+Send a stock update through a three-byte buffer. Even the four-byte
+document length spans two reads. The sender can announce the planned size
+before passing the first fragment to `parser_for`. The receiver checks the
+result without keeping a copy of the encoded document.
+
+[source,cpp]
+----
+include::{examples}/bson/serializer.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/serializer.expected[]
+----
+
+[#bson-limits]
+=== Limits and the resource model
+
+`bson::limits` holds budgets for one root, separate from format rules. The
+defaults admit everything the format can express except nesting deeper
+than 128 levels:
+
+[cols="2,2,4",options="header"]
+|===
+|Field |Default |Meaning
+|`max_depth` |128 |Open documents, arrays and code with scope values, the root included; a code with scope and its scope count as two.
+|`max_document_size` |`format_max_size` (2^31^ - 1) |Bytes of one root. MongoDB's 16 MiB (`mongodb_max_document_size`) is an opt-in policy value, not a format rule.
+|`max_key_size` |`format_max_size` |Bytes of one element name.
+|`max_string_size` |`format_max_size` |Content bytes of one string, code, symbol, namespace or regex string.
+|`max_binary_size` |`format_max_size` |Data bytes of one binary value.
+|`max_elements` |unbounded |Elements of one document or array.
+|`max_total_elements` |unbounded |Elements of one root, nested ones included.
+|===
+
+No reader allocates from a declared length: a document that claims two
+gigabytes costs nothing until its bytes exist, and on a complete buffer the
+claim is checked against the input before the first event. Nesting state is
+an explicit stack, 16 levels inline and the rest from the caller's
+`std::pmr::memory_resource`, so depth never costs native stack frames. The
+parser and the cursor allocate nothing for documents up to 16 levels deep;
+the views allocate their records from the given resource or use caller
+storage. The encoder allocates nothing beyond its sink and 16 levels.
+
+With exceptions enabled, `parse_view` reports `allocation_failure` if the
+resource refuses memory for index records or nesting frames. Insufficient
+caller slots give `workspace_exhausted`. Only MSVC with checked iterators
+requires the growable vector to allocate a proxy inside each `noexcept`
+constructor and move. The index requests and releases one proxy block
+before construction and before each move into the result. A monotonic
+resource retains the released blocks. Refusing the actual proxy after
+accepting the check or during a later move can still terminate the program.

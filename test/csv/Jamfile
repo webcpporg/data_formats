@@ -1,0 +1,43 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//csv <library>/webcpp/data_formats//csv_codecs ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+
+webcpp.compile csv_config : config.cpp ;
+webcpp.compile csv_config_no_exceptions : config.cpp : <exception-handling>off ;
+webcpp.compile csv_config_all_off : config.cpp : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_CSV_ALL_OFF ;
+webcpp.compile csv_config_developer_defined : config.cpp : <define>WEBCPP_DATA_FORMATS_CSV_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_CSV_DEVELOPER_DEFINED ;
+webcpp.compile csv_concepts : concepts.cpp ;
+webcpp.compile csv_fuzz : fuzz.cpp ;
+webcpp.compile-fail csv_negative_views_temporary : negative/views_temporary.cpp ;
+webcpp.compile-fail csv_negative_views_owner : negative/views_owner.cpp ;
+webcpp.compile-fail csv_negative_views_root : negative/views_root.cpp ;
+webcpp.compile-fail csv_negative_cursor_temporary : negative/cursor_temporary.cpp ;
+webcpp.compile-fail csv_negative_integer_bool : negative/integer_bool.cpp ;
+webcpp.compile-fail csv_negative_integer_double : negative/integer_double.cpp ;
+webcpp.compile-fail csv_negative_encoder_sink : negative/encoder_sink.cpp ;
+webcpp.compile-fail csv_negative_field_mutation : negative/field_mutation.cpp ;
+webcpp.compile-fail csv_negative_manifest : negative/manifest.cpp ;
+webcpp.compile-fail csv_negative_bytes_member : negative/bytes_member.cpp ;
+webcpp.compile-fail csv_negative_nested_record : negative/nested_record.cpp ;
+webcpp.compile-fail csv_negative_map_root : negative/map_root.cpp ;
+webcpp.compile-fail csv_negative_optional_member : negative/optional_member.cpp ;
+webcpp.compile-fail csv_negative_event_writer_number : negative/event_writer_number.cpp ;
+webcpp.run csv_grammar : grammar.cpp ;
+webcpp.run csv_streaming : streaming.cpp ;
+webcpp.run csv_cursor : cursor.cpp ;
+webcpp.run csv_views : views.cpp ;
+webcpp.run csv_encoder : encoder.cpp ;
+webcpp.run csv_differential : differential.cpp ;
+webcpp.run csv_fuzz_smoke : fuzz_smoke.cpp fuzz.cpp ;
+webcpp.run csv_mapping : mapping.cpp ;
+webcpp.run csv_serializer : serializer.cpp ;
+webcpp.run csv_bridge : bridge.cpp ;
+webcpp.run csv_codecs : codecs.cpp ;
+webcpp.run csv_interop : interop.cpp ;

@@ -1,0 +1,6 @@
+a at 0 -> a (one slice)
+"b,b" at 2 -> b,b (one slice)
+"c""d" at 8 -> [c]["d] = c"d (copied)
+plain,"a,b","say ""hi"""\r
+"two\r
+lines", padded ,=1+2\r

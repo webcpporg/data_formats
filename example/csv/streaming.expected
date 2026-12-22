@@ -1,0 +1,4 @@
+row 0: [name] 4B [length] 6B (2 fields)
+row 1: [c... ["d] 3B [4... [2] 2B (2 fields)
+end of table, 2 records
+c"d has 42 bytes

@@ -1,0 +1,79 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bencode-errors]
+== Handle failures and set limits
+
+An indexed read or an encoder operation returns a `bencode::result<T>`.
+Check it before dereferencing. Its `diagnostic` owns the Bencode code,
+the stage, a byte offset, consumption for the call and any downstream
+error code. On a truncated read the offset can point one past the last
+available byte. A conversion failure on a borrowed node returns a Boost.System
+error code. Use the node's `source_range()` for the input location.
+
+The typed parser and serializer accept error-code overloads. The throwing
+convenience operations are omitted when `WEBCPP_DATA_FORMATS_BENCODE_NO_EXCEPTIONS`
+is defined. This includes builds with compiler exceptions disabled and
+those defining `WEBCPP_NO_EXCEPTIONS`. Check each result before accessing
+its value in every build.
+
+Choose limits appropriate for the protocol before reading. The defaults
+include 64 open containers, 4096 digits per integer and 64 MiB per input
+document. Logical budgets for wire lengths, payloads, keys, token counts,
+container sizes and output bytes are independent of workspace capacity.
+A valid Bencode integer may exceed a configured digit budget or a requested
+machine type. These failures have different remedies. A larger numeric
+target does not change the reader's digit budget.
+
+[#bencode-guarantees]
+== Guarantees
+
+. [[bencode-invariant-1]]A successful strict document read consumes exactly one canonical root.
+. [[bencode-invariant-2]]Borrowed nodes preserve the original input and never modify it.
+. [[bencode-invariant-3]]A failed checked numeric conversion preserves the exact signed decimal.
+. [[bencode-invariant-4]]A checked index is published only after successful validation.
+. [[bencode-invariant-5]]Fixed frame and index storage report exhaustion without growing.
+. [[bencode-invariant-6]]An encoder retains the first error until reset.
+. [[bencode-invariant-7]]The optional Codecs header is independent of the main include path.
+
+[#bencode-testing]
+== Test an application and the library
+
+Use independent expected bytes as well as round trips. Split the input
+around length prefixes, embedded zeroes, minus signs and terminators.
+Test truncation at every byte of small messages and add a suffix to a valid
+root. Check that incomplete input, a short workspace and conversion overflow
+lead to distinct outcomes. For a signed or hashed field, compare the address
+and extent with the original input. Include duplicate and out-of-order keys.
+
+From the superproject root, run the tests and the examples with exceptions
+enabled and disabled. B2 checks each program's output against its companion
+expected file. It also builds the documentation and generates the API below
+with MrDocs.
+
+[source,bash]
+----
+b2 -a exception-handling=on,off libs/data_formats/test/bencode libs/data_formats/example/bencode
+b2 -a exception-handling=on libs/data_formats/doc
+----
+
+The library test tree includes compile-time constraints, negative builds,
+numeric and allocation checks, fragmented reads, a fuzz smoke test, binary
+interoperability and optional Codecs operations. The cursor is compared
+event for event with `read_all`, at every two-way split with the structural
+parser and with the index, including every prefix and single-byte mutation
+of the fuzz seeds. The fuzz entry also requires the cursor in both framings
+to deliver the events and failure of `read_all`, and the Wire adapter, with
+the strict and the inspection policy, to accept the same inputs as the
+validator and to forward each accepted input byte for byte. A second fuzz
+entry forwards arbitrary generic event sequences into the encoder: refused
+events never reach it, its first failure stays and a completed sequence
+reads back as the same canonical document. Typed input through Wire is
+compared with `codecs::decode_into` on the mapping fixtures, a seeded generated
+corpus and every single-byte mutation of a nested document, and only the
+documented differences occur. The collection's published
+target matrix is at https://webcpporg.github.io/report/. Treat a missing
+result as unverified.

@@ -1,0 +1,60 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//cbor <library>/webcpp/data_formats//cbor_codecs <library>/webcpp/data_formats//cbor_document ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+# The Wire headers need the optional Wire target; every other header compiles
+# with the core and the codecs and document integrations alone.
+webcpp.compile cbor_config : config_test.cpp ;
+webcpp.compile cbor_config_no_exceptions : config_test.cpp : <exception-handling>off ;
+webcpp.compile cbor_config_all_off : config_test.cpp
+    : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_CBOR_ALL_OFF ;
+webcpp.compile cbor_config_developer_defined : config_test.cpp
+    : <define>WEBCPP_DATA_FORMATS_CBOR_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_CBOR_DEVELOPER_DEFINED ;
+webcpp.run cbor_foundation : foundation_test.cpp ;
+webcpp.run cbor_wire : wire_test.cpp ;
+webcpp.run cbor_views : views_test.cpp ;
+webcpp.run cbor_iteration : iteration_test.cpp ;
+webcpp.run cbor_index : index_test.cpp ;
+webcpp.run cbor_parser : parser_test.cpp ;
+webcpp.run cbor_cursor_machine : cursor_machine_test.cpp ;
+webcpp.run cbor_machine : machine_test.cpp ;
+webcpp.run cbor_encoder : encoder_test.cpp ;
+webcpp.run cbor_profiles : profiles_test.cpp ;
+webcpp.run cbor_semantics : semantics_test.cpp ;
+webcpp.run cbor_codecs : codecs_test.cpp ;
+webcpp.run cbor_boost_json : boost_json_test.cpp : <library>/webcpp/data_formats//cbor_boost_json ;
+webcpp.run cbor_document : document_test.cpp : <library>/webcpp/data_formats//cbor_document ;
+webcpp.run cbor_acceptance : acceptance_test.cpp ;
+webcpp.run cbor_allocation : allocation_test.cpp allocation_support/hooks.cpp ;
+webcpp.run cbor_robustness : robustness_test.cpp ;
+webcpp.run cbor_corpus : corpus_test.cpp : <library>/webcpp/data_formats//cbor_document ;
+webcpp.run cbor_all : all_test.cpp ;
+webcpp.compile cbor_fuzz : fuzz.cpp ;
+webcpp.run cbor_windows_macros : windows_macros_test.cpp ;
+webcpp.compile cbor_fuzz_semantics : fuzz_semantics.cpp ;
+webcpp.compile cbor_fuzz_encoder : fuzz_encoder.cpp ;
+webcpp.compile cbor_fuzz_dom : fuzz_dom.cpp : <library>/webcpp/data_formats//cbor_document ;
+webcpp.run cbor_wire_mapping : wire_mapping_test.cpp : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.run cbor_wire_events : wire_events_test.cpp : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.run cbor_wire_serializer : wire_serializer_test.cpp : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.run cbor_wire_codecs : wire_codecs_test.cpp : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.run cbor_wire_robustness : wire_robustness_test.cpp : <library>/webcpp/data_formats//cbor_wire ;
+# The projection stack canary runs with WebAssembly's default 64 KiB stack
+# pinned on every wasm target; Emscripten checks each frame against it.
+webcpp.run cbor_wire_stack : wire_stack_test.cpp : <library>/webcpp/data_formats//cbor_wire
+    <target-os>wasi:<linkflags>-Wl,-z,stack-size=65536
+    <toolset>emscripten:<linkflags>-sSTACK_SIZE=65536
+    <toolset>emscripten:<linkflags>-sSTACK_OVERFLOW_CHECK=2 ;
+webcpp.compile cbor_fuzz_wire : fuzz_wire.cpp : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.compile-fail cbor_negative_wire_cursor_temporary : negative/wire_cursor_temporary.cpp
+    : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.compile-fail cbor_negative_wire_unsupported_member : negative/wire_unsupported_member.cpp
+    : <library>/webcpp/data_formats//cbor_wire ;
+webcpp.compile-fail cbor_negative_wire_multimap_destination : negative/wire_multimap_destination.cpp
+    : <library>/webcpp/data_formats//cbor_wire ;

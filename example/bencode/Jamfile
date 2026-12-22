@@ -1,0 +1,20 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//bencode_codecs ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+webcpp.example-named bencode_inspect : inspect.cpp ;
+webcpp.example-named bencode_torrent : torrent.cpp ;
+webcpp.example-named bencode_dht : dht.cpp ;
+webcpp.example-named bencode_events : events.cpp ;
+webcpp.example-named bencode_records : records.cpp ;
+webcpp.example-named bencode_mapping : mapping.cpp ;
+webcpp.example-named bencode_codecs : codecs.cpp ;
+webcpp.example-named bencode_cursor : cursor.cpp ;
+webcpp.example-named bencode_wire : wire.cpp ;
+webcpp.example-named bencode_limits : limits.cpp ;

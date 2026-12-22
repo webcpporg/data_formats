@@ -1,0 +1,193 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#message_pack-mapping]
+== Application types
+
+`webcpp/data_formats/message_pack/adapters.hpp` maps {cpp} values to MessagePack through
+the shared WebCPP Wire contracts: one schema, described once with
+Boost.Describe, read and written by every format. The binding,
+`adapters::detail::basic_binding`, admits these types:
+
+[cols="2,3",options="header"]
+|===
+|{cpp} type |MessagePack
+|`bool` |Boolean
+|Integers of at most 64 bits, without `bool` and character types |Integer, written in the smallest format and read from every width with an exact range check
+|`float`, `double` |float 32 and float 64: each keeps its width and its bits
+|`std::string` |str, well-formed UTF-8 unless the text policy is opaque
+|`std::vector<std::byte>` |bin
+|`message_pack::timestamp` |The timestamp extension, type -1
+|Described records |Maps with str keys, in declaration order
+|Sequences of known size |Arrays
+|Unique maps with `std::string` or integer keys |Maps
+|===
+
+`char`, `long double`, maps with floating or other keys, multimaps and types
+without a mapping are excluded at compile time: the operations below do not
+accept them. A sequence or map whose size is unknown, such as a
+`std::forward_list`, is excluded at compile time too, at any depth of the
+schema, since a MessagePack header declares its count before the members: it
+is not a `wire_source`, and the serializer's `reset` does not compile for it.
+Record names are str keys, so under the default text policy every resolved
+name must be well-formed UTF-8, a compile-time check of every typed
+operation; under `text_policy::opaque` a name may hold any bytes, written and
+matched as they are.
+
+[source,cpp]
+----
+include::{examples}/message_pack/manifest.cpp[tag=schema,indent=0]
+----
+
+[#message_pack-mapping-operations]
+=== Operations
+
+* `codecs::encode(fmt, value)` writes the complete root through the pull
+  serializer. Use `serializer` or `basic_serializer<Text>` for caller buffers
+  of any size, and `adapters::write(encoder, value)` for a chosen encoder.
+* `codecs::decode_into(fmt, input, out)` decodes exactly one root
+  straight into the destination, with no index: the recognizer drives
+  `wire::typed_reader`. `parser_for<T>` does the same from fragments.
+* `adapters::project(view, out, ec, mapping)` converts any value of a document
+  without reparsing it.
+* `adapters::typed_reader<T>` is the Wire visitor itself, for `wire::drive`
+  over a cursor.
+* With exceptions enabled, `adapters::project` also offers an overload
+  that throws `boost::system::system_error`. Codecs reports failures
+  through its result type.
+
+[source,cpp]
+----
+include::{examples}/message_pack/manifest.cpp[tag=encode,indent=0]
+include::{examples}/message_pack/manifest.cpp[tag=decode_into,indent=0]
+include::{examples}/message_pack/manifest.cpp[tag=project,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/manifest.expected[]
+----
+
+[#message_pack-mapping-records]
+=== Records
+
+A described record is a map with str keys, written in declaration order. The
+key of a member is resolved once: `adapters::field_name<&T::m>` wins, then
+`webcpp::wire::field_name<&T::m>`, which every format shares, then the
+identifier. Records are closed: a key the record does not describe is
+`unknown_field`, unless the mapping passes `wire::unknown_keys::ignore`, a
+missing key is `missing_field` and a repeated key `duplicate_key`. A key that
+is not a str never names a field and is a `type_mismatch`. Nothing is dropped,
+collapsed or defaulted silently. An ignored value is checked only for its
+syntax, so an ignored str need not be UTF-8.
+
+[source,cpp]
+----
+include::{examples}/message_pack/manifest.cpp[tag=errors,indent=0]
+----
+
+A failed `codecs::decode_into` can leave a partly updated record.
+A sequence or map receives complete elements one at a time, so a failure
+can leave a prefix. A container that refuses an element,
+such as a Boost.MultiIndex container whose unique index holds an equivalent
+key, or a map that already holds the key, is reported as `sink_rejected`.
+
+[#message_pack-mapping-text]
+=== Text, bytes, integers and floats
+
+A str never initializes a `std::vector<std::byte>` and a bin never initializes
+a `std::string`: both are `type_mismatch`. The specification lets a str hold
+any bytes and leaves their handling to the implementation; native events and
+views always expose them raw. The typed mapping checks `std::string` values as
+UTF-8 in both directions by default and reports `invalid_utf8`. Data that
+stores binary in str, as writers did before 2013, opts in to opaque bytes with
+the template argument `text_policy::opaque`:
+
+[source,cpp]
+----
+include::{examples}/message_pack/manifest.cpp[tag=opaque,indent=0]
+----
+
+`basic_serializer`, `adapters::project` and the Codecs format
+`formats::basic_message_pack_t` take the same template argument. The policy is
+a template argument rather than a run-time option because the Wire leaf
+conversion is static; it selects `basic_binding<text_policy::opaque>`.
+
+Integers convert exactly: a value outside the destination is
+`integer_overflow`, distinct from `type_mismatch`, and nothing converts
+between integers and floats. `float` reads float 32 exactly and float 64 only
+when binary32 holds it exactly, NaN payloads included; otherwise
+`unsupported_value`. `double` reads both widths, float 32 widened bit for bit,
+so a signaling NaN keeps its payload.
+
+[#message_pack-mapping-keys]
+=== Dynamic maps and the deterministic profile
+
+Dynamic maps are written in their iteration order. Under
+`encoding_profile::deterministic`, a library policy and not part of the
+specification, the writer sorts dynamic keys by their minimal encodings as
+unsigned bytes and writes record keys in the length-first order, which for str
+keys in minimal formats is exactly the order of their encodings; the encoder
+checks the order again. The same value then has one encoding whatever the
+iteration order of an unordered map. Integer keys sort by encoding too:
+`00` < `7f` < `cc 80` < `d0 df` < `ff`, that is 0, 127, 128, -33, -1.
+
+[#message_pack-mapping-codecs]
+=== Codecs
+
+`webcpp/data_formats/message_pack/codecs.hpp`, with the target
+`/webcpp/data_formats//message_pack_codecs`, specializes `webcpp::codecs::value_codec` for
+`formats::basic_message_pack_t<Text>`. `formats::message_pack` is the format
+with default options; its members `reading`, `writing` and `mapping` select
+the reader budgets, the encoder options and the policy for unknown keys.
+`encoded_size` counts with an encoder over a counting sink, `encode` writes
+through the pull serializer into the span Codecs preflighted, and `decode`
+parses exactly one root and rejects trailing bytes.
+
+[source,cpp]
+----
+include::{examples}/message_pack/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/codecs.expected[]
+----
+
+[#message_pack-mapping-bridge]
+=== Generic events and the bridge
+
+Native events convert to `wire::event` without loss; the cursor models
+`wire::event_cursor`. `adapters::event_writer` writes generic events into an
+encoder through `wire::forward`. It declares only what MessagePack represents:
+arrays and maps of known count, null, booleans, integers from -(2^63^) to
+2^64^-1, floats of width 32 or 64 with their bits, str and bin values of known length,
+and extensions with a type from -128 to 127. Forwarding refuses anything else
+with Wire's `unsupported_value` and writes nothing for it: an undefined value, a
+decimal integer, a tag, a native value, an unsized fragment, a container of unknown
+count, an integer or extension type out of range and a float of another width.
+The writer streams split str and bin payloads with a consistent total length.
+Forwarding the events of a cursor reproduces input that uses minimal formats
+byte for byte, and other input as its minimal equivalent, since generic
+events do not carry wire widths. To copy input exactly, write native events
+with `encoder::write_event`.
+
+[cols="2,2,3",options="header"]
+|===
+|Native event |`wire::event_kind` |Fields
+|nil |`null` |
+|boolean |`boolean` |`argument` 0 or 1
+|integer |`integer` |`negative`; `argument` is the value, or -1 - value when negative
+|floating |`floating` |`width` 32 or 64, raw bits in `argument`, the value in `number`
+|str |`text` |`data`, `count` the total length, `argument` the bytes before this fragment, `partial`
+|bin |`bytes` |as str
+|ext |`extension` |`subtype` the signed type, then as str
+|begin_array, begin_map |`begin_array`, `begin_map` |`count` the declared elements or pairs
+|end_array, end_map |`end_array`, `end_map` |
+|===
+
+Every event keeps its position (`where`), its `depth` and the absolute
+`offset` of its token.

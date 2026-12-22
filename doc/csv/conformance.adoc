@@ -1,0 +1,105 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-conformance]
+== Conformance, decisions and interoperability
+
+[#csv-checklist]
+=== Specification checklist
+
+Each row names a construct of RFC 4180, its registration or RFC 7111, where
+the library handles it, and the tests that check it. "Grammar" is the
+recognizer, which every reader steps. No external implementation was run
+as an oracle: the expected values come from the RFC text, its examples and
+the fixtures of the specification checklist written for this library
+(F1 `a,"b,b","c""d"` CRLF, F2 `name,length` CRLF `demo,42` CRLF and the
+conformance fixtures X-01 to X-37).
+
+[cols="3,2,2,2,3,2",options="header"]
+|===
+|Construct |Grammar |Cursor and views |Encoder |Tests |Oracle
+|Records end with CRLF (rule 1, `file`, `CRLF`) |`breaks`, `bare_cr`, `bare_lf` |same events |`terminator` |grammar, streaming (every split of F1 and F2) |RFC 4180 section 2 and ABNF
+|Optional final line break (rule 2) |`last` |same |always written |grammar (truncations of F1 and F2) |RFC 4180 rule 2
+|Optional header (rule 3, `header` parameter) |`header`, `missing_header`, `duplicate_header` |`header()`, `column()` |names checked |grammar, mapping, interop |RFC 4180 rule 3, registration
+|Fields and the comma (rule 4, `record`) |`delimiter`, `terminal`, `ragged` |same |field counts |grammar (X-06, X-07, X-29), encoder |ABNF `record`
+|Quotes only in quoted fields (rule 5) |`quote_in_unquoted_field` |same |always quoted |grammar (X-16, X-17) |ABNF `non-escaped`
+|Quoted CR, LF, delimiter (rule 6, `escaped`) |data inside quotes |raw slice and value |quoted |grammar (X-11 to X-13), F1 |RFC 4180 examples
+|Doubled quotes (rule 7, `2DQUOTE`) |pieces split at pairs |`chunks()`, `value(scratch)` |doubled |grammar (X-09, X-10), every split of F1 |RFC 4180 examples
+|Bytes after a closing quote |`unexpected_after_quote` |same |not applicable |grammar (X-18, X-19) |ABNF `escaped`
+|Unterminated quote |`unterminated_quote` at the opening quote |same |not applicable |grammar (X-20, truncations of F1) |ABNF `escaped`
+|`TEXTDATA` and non-ASCII text |`text`: strict UTF-8, controls refused |same |text checked |grammar (X-22 to X-25, X-30, X-31), utf8 |registration charset, RFC 3629
+|Byte order mark |`bom`: reject, accept, strip, split across chunks |same |a first field starting with U+FEFF is quoted |grammar (X-26 to X-28, X-36) |decision D5
+|Blank lines, empty input |`blanks`, `empty` |same |`""` for one empty field, `empty_table` |grammar (X-02, X-05, X-34, X-35) |ABNF, decisions D6 and D7
+|Budgets (security considerations) |every `limits` field, byte by byte |same |output budgets |grammar (budgets), streaming, encoder |decision D13
+|`charset` and `header` parameters |`dialect_of_media_type` |not applicable |`media_type_of` |interop |registration
+|RFC 7111 `row`, `col`, `cell` |`fragment::parse` |`fragment::selects` over an index |not applicable |interop (F1, F2 and a small table) |RFC 7111 section 3
+|Typed records, positional rows, row tables |`codecs::decode_into` |`adapters::project` |`codecs::encode`, `serializer` |mapping, serializer, codecs, differential |Wire contracts
+|Generic events and the bridge |`wire_parser` |`wire_cursor` |`event_writer` |cursor, bridge |Wire contracts
+|===
+
+[#csv-decisions]
+=== Decisions
+
+* Every choice the RFC leaves open is a dialect field, strict by default;
+  nothing is sniffed. The defaults read the RFC 4180 grammar: CRLF only, an
+  optional final line break, no header, a byte order mark rejected, a blank
+  line as one empty field, an empty input as zero records, a trailing comma
+  as a last empty field, ragged rows and repeated header names refused,
+  strict UTF-8 without control characters.
+* The delimiter is TAB or ASCII punctuation and the quote ASCII
+  punctuation, so neither can occur inside a UTF-8 sequence; escaping is
+  by doubling only. The quote is never `+`, `-` or `.`, the punctuation of
+  number texts, so a number is never escaped and the parser and the index
+  convert the same contiguous bytes.
+* Fields are text. The library never trims, types or rewrites a value; a
+  spreadsheet formula stays as written, and protecting a spreadsheet user
+  from one is the application's decision.
+* The typed operations default to a header (`table_dialect`); positional
+  mapping is the explicit `header_row::absent`. Columns match members by
+  exact bytes, in any order; an empty header name is a column no member
+  has, so it is `unknown_field` unless ignored.
+* Integers accept leading zeros and `-0`; they refuse `+`, spaces and any
+  locale. Overflow is `integer_overflow`, never `type_mismatch`.
+* Floats use Boost.Charconv: correctly rounded input, shortest round-trip
+  output, `inf` and `nan` spelled exactly in lower case. A NaN with a
+  payload is refused (`unsupported_value`) rather than altered; the two
+  plain quiet NaNs are `nan` and `-nan`.
+* A bool needs explicit spellings; without them it is `unsupported_value`
+  in both directions.
+* An empty field is an empty string; CSV has no null, so `std::optional`
+  members are refused at compile time.
+* A one-record destination needs exactly one data record
+  (`record_count_mismatch`), and is assigned only then.
+* The media type helper refuses unknown parameters and charsets other than
+  UTF-8 and US-ASCII; it accepts exactly `present` and `absent`.
+* RFC 7111 fragments are a helper over an index, with the RFC's rules:
+  rows count from one with the header, out-of-range single positions and
+  inverse ranges select nothing, ranges are clipped, numbers saturate.
+
+[#csv-deviations]
+=== Deviations
+
+* Row tables use two levels of Wire sequence storage for rows and cells.
+  Direct input can reuse both levels. Incremental parsing publishes only
+  completed rows. Records use `wire::typed_reader`.
+* A record writer receives the resolved names from `begin_record`. A table
+  can be empty, so its plan also supplies the names before the first row.
+* `wire::flow::stop` pauses the push parser through an optional handler
+  hook, `take_pause()`, that the CSV parser defines.
+
+[#csv-interop]
+=== Interoperability
+
+The default writer output is the RFC 4180 grammar with UTF-8 text: CRLF
+after every record, quotes only where needed, no byte order mark. A reader
+that accepts LF only, or that wants a byte order mark to detect UTF-8 (some
+spreadsheets do), needs a dialect chosen for it. The first field of the
+table is quoted when it starts with U+FEFF, the only position a reader that
+strips a mark inspects, so such a reader cannot remove it; U+FEFF at the
+start of any other field is ordinary text and is written as is. Files produced on Unix with LF line breaks read with
+`line_breaks::crlf_or_lf`. Formats such as TSV read with
+`dialect{.delimiter = '\t'}` and `text_validation::utf8_controls` only when
+their fields never hold a TAB; their media type is not `text/csv`.

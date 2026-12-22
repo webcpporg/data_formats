@@ -1,0 +1,136 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-reading]
+== Read tables
+
+[#csv-events]
+=== Native events
+
+A table is `table_begin`, then for each record `row_begin`, for each field
+zero or more `field_part` and one `field_end`, and `row_end`, then
+`table_end`. Every record has one field at least. A `field_part` is a
+nonempty piece of the unescaped value; `field_end` carries the last piece,
+possibly empty, and the raw coordinates of the field: the offset of its
+first byte or opening quote, the end after its closing quote, its total
+unescaped size and its number of doubled quotes. A doubled quote ends a
+piece and the next piece starts with the second quote of the pair, so
+`"c""d"` yields `c` then `"d`; the end of an input chunk also ends a piece.
+Concatenated pieces give the value; their boundaries carry no meaning.
+
+Offsets are absolute bytes from the first input byte; `row` and `field` are
+zero-based and count the header. RFC 7111 numbers the same records from one.
+
+[#csv-parser]
+=== Push parsing
+
+`basic_parser<Handler>` takes chunks with `write_some(more, data, size, ec)`
+and returns the bytes it consumed. The table ends only with the last write
+(`more` false). The first failure is sticky until `reset()`; `fail(ec)`
+stores one from outside. A handler has the named callbacks, each returning
+false or setting the error code to stop, or one `on_event(event const&, ec)`
+that receives the native events with all their coordinates. An optional
+`on_field_end(field_info const&, ec)` adds the raw coordinates to the named
+callbacks, and an optional `take_pause()` lets a handler stop a write right
+after an event: the write returns the bytes consumed through it and the
+next write resumes. Sizes, records and indices in the callbacks are
+`std::uint64_t` on every target, because a stream is not bounded by the
+address space. A failure of the handler is located at the event it refused.
+Header names are owned by the parser, bounded by
+`limits::max_header_bytes`.
+
+The chunks below end between the two quotes of a pair, inside a number and
+between CR and LF. The same chunks then fill typed records directly: a
+number converts only when its field is complete.
+
+[source,cpp]
+----
+include::{examples}/csv/streaming.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/streaming.expected[]
+----
+
+[#csv-cursor]
+=== Pull cursor
+
+`cursor` steps the same recognizer over a whole stable buffer. Its
+constructor primes it: unless `done()`, `current()` is the first event.
+`next(ec)` advances, `skip(ec)` consumes a row or the whole table, and a
+failure makes `done()` true with a sticky error. The input is final, so a
+cursor never starves: a truncated table reads as the error the grammar
+gives it (`unterminated_quote`, `bare_cr`) or as a shorter valid table,
+which CSV cannot tell apart. `framing::rows` presents each record as a root
+without table events. `field()` returns a `field_view` of the current
+`field_end`, borrowing only the input.
+
+A temporary owning input (`+std::string("...")+`) is refused at compile time:
+the cursor and the views borrow their input.
+
+[#csv-views]
+=== Borrowed views
+
+`parse_view(input, options, resource)` indexes a whole table: one slot per
+record and one per field, in vectors of the caller's
+`std::pmr::memory_resource`, or in caller storage with the overload that
+takes spans of `views::row_record` and `views::field_record`, which
+allocates no slot and reports `workspace_exhausted` when a span is short.
+The `document_view` holds `rows()` (the data records), `records()` (every
+record), `header()`, `column(name)` and `root()`, a `value_view` of kind
+`table`. A temporary document cannot lend any of them. Rows and fields
+refer to the index storage, not to the document, so moving the document
+keeps them valid, also across memory resources.
+
+A `field_view` exposes the raw slice exactly as encoded,
+`encoded_bytes()`, and the unescaped value: `contiguous()` when no doubled
+quote occurs, `chunks()` (the pieces between doubled quotes, borrowed), or
+`value(scratch)` into caller storage. `equals(text)` compares without
+copying. `try_to_integer<T>()`, `try_to_floating<T>()` and
+`try_to_bool(spellings)` convert the whole value with the grammars of the
+typed mapping.
+
+[source,cpp]
+----
+include::{examples}/csv/quoted_rows.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/quoted_rows.expected[]
+----
+
+`value_view` is the uniform node of an index: a table holds records, a
+record holds fields, a field holds text. `kind()`, `size()`, `at(i)`,
+`try_as_table()`, `try_as_row()`, `try_as_field()` and `encoded_bytes()`
+(the exact original interval: a field's raw slice, a record with its line
+break, a table from its first record to the end of its last) are what
+generic code navigates, and what `adapters::project` reads.
+
+[#csv-generic]
+=== Generic events
+
+Wire algorithms read CSV through generic events. A table is a sequence of
+rows and a row a sequence of text fields: `begin_array` for the table and
+for each row, `text` for each field, `end_array` for each row and for the
+table. Columns are never keys: a header is the first row. Counts are not
+announced, because a stream does not know them. `adapters::to_wire` maps
+one native event; `adapters::wire_parser<Visitor>` drives a Wire visitor
+from chunks, with text fragments marked `partial`, `flow::stop` pausing the
+parser and `flow::skip` consuming a row or the table; `wire_cursor` is a
+`wire::event_cursor` that unescapes each field into one complete `text`
+event, borrowing the input when the value is contiguous.
+
+[source,cpp]
+----
+include::{examples}/csv/inspect.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/inspect.expected[]
+----

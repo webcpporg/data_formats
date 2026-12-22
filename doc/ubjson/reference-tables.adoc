@@ -1,0 +1,121 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#ubjson-errors]
+== Errors
+
+Every failure is a `boost::system::error_code`. The library's codes form the
+category `webcpp.ubjson`, whose message is the identifier; the values never
+change. Grammar errors carry the absolute offset of the offending byte, or
+of the end of a truncated input: `basic_parser::error_offset()`,
+`cursor::error_offset()` and `diagnostic::offset` of `parse_view`. Codes of
+Wire sinks (`insufficient_buffer`, `output_limit_exceeded` of `count_sink`)
+keep the category `webcpp.wire`. Throwing overloads exist when exceptions are
+enabled and throw `boost::system::system_error`; builds without exceptions
+omit them.
+
+[cols="1,3,3",options="header"]
+|===
+|Code |Meaning |Reported by
+|0 `success` |No failure. |
+|1 `invalid_marker` |A byte at a value position is not a value marker. |grammar
+|2 `unexpected_close` |A closing marker does not close the innermost unsized container; or a close call of the wrong kind. |grammar, encoder
+|3 `missing_value` |An object closed while a key waits for its value. |grammar, encoder
+|4 `key_expected` |An object key position holds something other than a key. |grammar, encoder
+|5 `invalid_length` |A length or count is not introduced by `i U I l L`. |grammar
+|6 `negative_length` |A length or count is negative. |grammar
+|7 `invalid_container_type` |The type after `$` is not a value or container marker (`N` included). |grammar, encoder
+|8 `missing_count` |An optimized type is not followed by a count. |grammar, encoder
+|9 `invalid_char` |A char is above 127. |grammar, encoder
+|10 `invalid_utf8` |A string or key is not well-formed UTF-8. |grammar, encoder, mapping
+|11 `invalid_number` |A high-precision number is not a JSON number. |grammar, encoder
+|12 `incomplete` |The input ended before the value was complete. |grammar, mapping
+|13 `trailing_data` |Bytes other than no-op follow the root; or a second root is written. |single-root readers, encoder
+|14 `depth_limit_exceeded` |The nesting budget was exceeded. |grammar, encoder
+|15 `size_limit_exceeded` |A string, key or number is longer than allowed or addressable. |grammar, encoder
+|16 `element_limit_exceeded` |A container declares or holds more elements than allowed. |grammar
+|17 `value_limit_exceeded` |One root holds more values and keys than allowed. |grammar
+|18 `document_limit_exceeded` |One root spans more input bytes than allowed. |grammar
+|19 `type_mismatch` |The value has another kind than requested. |views, mapping, encoder (optimized type)
+|20 `integer_overflow` |An integer is outside the requested type. |views, mapping, encoder (optimized type)
+|21 `unsupported_value` |A legal value has no lossless representation in the requested form. |views, mapping, encoder (non-finite)
+|22 `key_not_found` |The object has no such key. |views
+|23 `index_out_of_range` |The position is outside the array. |views
+|24 `workspace_exhausted` |Caller storage (index slots, nesting frames) is exhausted. |grammar, views
+|25 `allocation_failure` |Storage allocation failed. |grammar, views, encoder
+|26 `invalid_argument` |Incompatible arguments, such as a null resource or destination. |views, mapping, encoder
+|27 `invalid_state` |The operation is not valid in the current state, such as a no-op inside an optimized container. |serializer, encoder, mapping
+|28 `handler_error` |A handler refused an event without its own code. |parser
+|29 `unexpected_key` |A key outside an object or where a value is required. |encoder
+|30 `count_mismatch` |A counted container receives more or fewer elements than declared. |encoder
+|31 `output_limit_exceeded` |The output would exceed the configured budget. |encoder, serializer, Codecs
+|32 `missing_field` |A closed record lacks a described field. |mapping
+|33 `unknown_field` |A closed record holds a field it does not describe. |mapping
+|34 `duplicate_key` |A record holds the same key twice. |mapping
+|35 `sink_rejected` |The destination refused a complete element or entry. |mapping
+|===
+
+The Wire binding translates each shared condition to the UBJSON code that
+names it (`type_mismatch`, `integer_overflow`, `missing_field`,
+`unknown_field`, `duplicate_key`, `sink_rejected`, `unsupported_value`,
+`invalid_utf8`, `invalid_state`, `output_limit_exceeded`, `incomplete`); the
+event writer's refusals and the serializer's zero-capacity read keep the
+Wire codes `unsupported_value` and `insufficient_buffer`.
+
+[#ubjson-limits]
+== Limits and resources
+
+[cols="2,1,3",options="header"]
+|===
+|`limits` member |Default |Checked
+|`max_depth` |64 |when a container opens, before any frame is used
+|`max_document_size` |64 MiB |input bytes of one root, no-op bytes before it included
+|`max_string_size` |64 MiB |a string or key length, when the length is read
+|`max_number_size` |4096 |a high-precision length, when the length is read
+|`max_container_elements` |2^24^ |a declared count when the header is read; present elements as they arrive
+|`max_values` |2^24^ |values and keys of one root, every typed element included
+|===
+
+Budgets count logical values, never payload bytes: `+[$Z#n+` has no payload,
+so its count is charged when its header is read, and 13 bytes cannot claim
+2^63^ nulls. Every check uses overflow-safe arithmetic, and no buffer is
+reserved from a declared count: lengths are only compared with budgets and
+consumed as bytes arrive. The encoder has `encode_options::max_depth` and
+`max_output_size`.
+
+[cols="2,3",options="header"]
+|===
+|Path |Allocation
+|token machine, parser, cursor |nesting frames: 16 inline, then a growing vector, or caller `parser_workspace` frames only
+|`parse_view` |index slots from a `std::pmr::memory_resource` (growth bounded by the input size) or caller slots only
+|views and ranges |none
+|`codecs::decode_into`, `parser_for` |the destination's own storage; a fragmented high-precision number is joined in storage bounded by `max_number_size`
+|`adapters::project` |the destination's own storage; reservations capped at 1 MiB of elements
+|`encoder` |nesting frames (16 inline); the sink's storage
+|`serializer` |one encoder operation: 64 inline bytes, larger operations in one buffer; string, key and binary payload is lent, not copied
+|===
+
+The test `allocation` replaces the global allocation functions and checks
+that an index into caller slots with caller frames, a parser with a caller
+workspace, a parser and a cursor nesting within their 16 inline frames, and
+an encoder writing into a `span_sink` allocate nothing.
+
+[#ubjson-capabilities]
+== Capabilities per operation
+
+[cols="2,1,1,1,1,1",options="header"]
+|===
+|Operation |Split input |Owned storage |Error offset |Throwing form |Generic events
+|`basic_parser` |yes |frames |yes |`write_some(more, data)` |`wire_handler`
+|`cursor` |no (stable buffer) |frames |yes |`next()`, `skip()` |`current()`, `wire_event()`
+|`parse_view` |no |index |yes (`diagnostic`) |`result::value()` |no
+|`encoder` |not applicable |frames |no |no (results) |`event_writer`
+|`serializer` |any output split |one operation |no |`read(data, n)` |no
+|`codecs::decode_into` |no (`parser_for`: yes) |destination |`parser_for::error_offset()` for fragments |result |through `typed_reader`
+|`adapters::project` |no |destination |no |yes |no
+|`codecs::encode` |not applicable |result |no |result |no
+|`codecs::decode<T>` |no |result |no |result |through `typed_reader`
+|===

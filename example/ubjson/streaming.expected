@@ -1,0 +1,22 @@
+object begin
+key part "g" (1 so far)
+key part "reet" (5 so far)
+key end "ing" (8 so far)
+string part "he" (2 so far)
+string part "llo," (6 so far)
+string part " wor" (10 so far)
+string end "ld" (12 so far)
+key end "n" (1 so far)
+array begin
+integer 1 (U)
+float64 2.5
+char x
+number part "1e" (2 so far)
+number end "400" (5 so far)
+array end, 4
+object end, 2
+end of root
+consumed 53 of 53 bytes: ok
+object begin
+key end "greeting" (8 so far)
+truncated: incomplete at 20

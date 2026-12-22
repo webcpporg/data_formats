@@ -1,0 +1,155 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-mapping]
+== Mapping application types
+
+The library binds BSON to the shared Wire schema: a type described once with
+Boost.Describe reads and writes the same way in every WebCPP data format.
+Records are documents with their fields in declaration order, sequences are
+arrays with generated keys, and dynamic maps are documents keyed by their
+`std::string` keys in iteration order. A BSON root is always a document, so
+`serializer` and the Codecs conversions accept a described record
+or a dynamic map as the root and refuse anything else at compile time;
+`adapters::project` reads any value.
+
+[cols="2,2,3",options="header"]
+|===
+|{cpp} |BSON written |BSON read
+|`bool` |boolean |boolean
+|signed integers of up to 32 bits |int32 |int32 or int64, exact and range checked
+|`std::int64_t` and other signed 64-bit integers |int64 |int32 or int64, exact
+|unsigned integers of up to 32 bits |int64 (exact) |int32 or int64, range checked
+|`std::uint64_t` |int64; above the int64 maximum, `unsupported_value` |int32 or int64 from 0
+|`double` |double, bits preserved |double only
+|`std::string` |string, UTF-8 checked (`invalid_utf8`) |string only, UTF-8 checked
+|`std::vector<std::byte>` |binary subtype 0x00 |binary subtype 0x00 only
+|`object_id`, `decimal128`, `timestamp`, `utc_datetime` |their own types |their own types
+|described record |document, declaration order |document, fields by name in any order
+|sequence |array, keys `"0"`, `"1"`, ... |array
+|dynamic map with `std::string` keys |document; a key with 0x00 is `embedded_null` |document
+|===
+
+`float` has no BSON width and is excluded at compile time, as are the
+character types (`char`, `wchar_t`, `char8_t`, `char16_t`, `char32_t`: text
+is `std::string`) and maps whose keys are not `std::string`. Nothing converts between integers and doubles
+(`type_mismatch`), an integer outside its destination is
+`integer_overflow`, text is never bytes and bytes are never text, and only
+binary subtype 0x00 is a byte vector. Names resolve with a fixed
+precedence: `bson::adapters::field_name<&T::m>`, then
+`wire::field_name<&T::m>`, then the identifier.
+
+Records are closed: an unknown field is `unknown_field` unless
+`wire::unknown_keys::ignore` is selected, a missing one `missing_field` and
+a repeated one `duplicate_key`. A repeated name read into a unique map, or
+an element a container refuses (a unique index, a full container), is
+`sink_rejected`: reported, never discarded. For a map, a failure can leave a prefix
+of complete entries. A record can be partly updated after a failed
+`codecs::decode_into`. Use `codecs::decode<T>` for a fresh result.
+
+[#bson-mapping-operations]
+=== Operations
+
+[cols="2,4",options="header"]
+|===
+|Operation |What it does
+|`codecs::decode_into(fmt, input, out)` |Strict single document, decoded straight into `out` by the push parser driving a `wire::typed_reader`: no index, no copy of the document. Malformed input is reported as malformed even when the destination refused an earlier value.
+|`parser_for<T>` |The same typed reading fed in fragments of any size; `reset()` readies it for the next root after a success or any failure.
+|`parse_view(input)` and `adapters::project(value, out, ec)` |Navigate a validated index, then convert any value of it, without reparsing.
+|`codecs::encode(fmt, value)` |The complete document through the pull serializer.
+|`serializer` |The pull serializer, for caller buffers.
+|`adapters::write(encoder, value)` |The push encoder, for any seekable sink.
+|`adapters::typed_reader<T>` |The Wire visitor; drive it with `wire::drive` over a `wire_cursor`.
+|===
+
+Codecs returns a result in both exception modes. The native parser and
+serializer also support throwing operations when exceptions are enabled.
+Their options include `parse_options` (limits and
+reading policies), `wire::project_options` (unknown keys) and
+`serialize_options` (limits, `map_order::iteration` or
+`map_order::bytewise`, a deterministic profile for unordered maps, and the
+plan's resource).
+
+[source,cpp]
+----
+include::{examples}/bson/mapping.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/mapping.expected[]
+----
+
+[#bson-mapping-events]
+=== Generic events and the bridge
+
+`wire_cursor` and the typed parser present each BSON value as one
+`wire::event`:
+
+[cols="2,4",options="header"]
+|===
+|BSON |`wire::event`
+|document, array |`begin_map` and `end_map`, `begin_array` and `end_array`, no count
+|element name |`text` at a key position
+|string |`text`
+|int32, int64 |`integer`, with the type byte 0x10 or 0x12 in `subtype`
+|double |`floating`, width 64, raw bits in `argument`, value in `number`
+|boolean, null, undefined |`boolean`, `null`, `undefined`
+|binary subtype 0x00 |`bytes`
+|binary of another subtype |`extension`: subtype in `subtype`, data in `data` (the inner payload for 0x02)
+|every other type |`native`: type byte in `subtype`; from `wire_cursor`, the exact encoding of the value in `data`
+|===
+
+A code with scope is one native event; its code and scope are still
+validated. From the typed parser, fixed-width native values carry their
+payload, which the native leaves read, and regex, DBPointer, JavaScript,
+symbol and code with scope carry no data because no leaf reads them.
+
+`adapters::event_writer<Sink>` writes generic events into the push encoder
+for `wire::forward`. It declares exactly what BSON represents and refuses
+everything else with `unsupported_value`, writing nothing: a fragment, a
+tag, a decimal integer beyond 64 bits, an integer outside int64, a float of
+another width than 64 bits, an extension outside 1 to 255, a native event
+whose code is not a BSON type byte or whose data is not a valid encoding of
+that type. Text is an element name where the encoder expects a key and a
+string elsewhere.
+
+The writer declares `integer(negative, argument, subtype)`, and
+`wire::forward` passes it the `subtype` of each integer event, where
+`wire_cursor` puts the type byte: 0x10 writes an int32 (a value outside
+int32 is refused), 0x12 an int64. So forwarding BSON to BSON keeps int32
+and int64 apart through plain `wire::forward` and `wire::encoder_visitor`
+as through `adapters::forward` and `adapters::encoder_visitor`, and copying
+a `wire_cursor` into the encoder reproduces canonical input byte for byte;
+the native types example above shows it. An integer of any other subtype,
+as from another format, takes the smallest of int32 and int64 that holds
+the value. `adapters::forward` is `wire::forward` except that a fragment or
+an event the writer lacks, which Wire reports as
+`wire::errc::unsupported_value`, is reported as
+`bson::errc::unsupported_value`, the code of the writer's own refusals.
+
+[#bson-codecs]
+=== Codecs
+
+`<webcpp/data_formats/bson/codecs.hpp>` specializes `webcpp::codecs::value_codec` for
+`bson::format` and every document source: `encoded_size` counts with the
+push encoder over a counting sink (`SIZE_MAX` for a size refusal), `encode`
+writes into the preflighted span with the serializer (`output_too_small`
+when it does not fit), and `decode` parses one document into a fresh value
+using the format's limits, reading policies and unknown-key policy.
+For an existing record, call `codecs::decode_into(fmt, input, out)`.
+BSON rejects a plain `char[N]` at compile time. Pass a span with the
+document's exact extent, including the final zero.
+
+[source,cpp]
+----
+include::{examples}/bson/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/codecs.expected[]
+----

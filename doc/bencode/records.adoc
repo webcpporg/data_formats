@@ -1,0 +1,307 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bencode-records]
+== Decode, edit and encode application records
+
+When you know the fields in advance, describe the public members once with
+https://www.boost.org/doc/libs/1_93_0/libs/describe/doc/html/describe.html#ref_boost_describe_struct[Boost.Describe].
+The same names and member pointers drive direct decoding, indexed projection
+and canonical writing. The example puts `name` before `length` in {cpp}.
+The <<bencode-wire,shared Wire schema>> orders the descriptors at compile time
+so `length` comes first on the wire.
+
+The example decodes into a
+https://www.boost.org/doc/libs/1_93_0/doc/html/doxygen/boost_container_header_reference/classboost_1_1container_1_1vector.html[Boost.Container vector].
+It projects the same records into a
+https://www.boost.org/doc/libs/1_93_0/libs/multi_index/doc/reference/seq_indices.html#seq_indices[Boost.MultiIndex container]
+and separately streams them one byte at a time. The first index preserves
+array order. Secondary indices support lookup by name or length. The final
+edit changes the length of `a.bin` in application memory.
+
+[source,cpp]
+----
+include::{examples}/bencode/records.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/records.expected[]
+----
+
+[#bencode-mapping]
+=== Nest records, rename a field and store dynamic keys
+
+An application manifest has two kinds of dictionary. Its `info` dictionary
+has a known set of members, so the application describes a `bundle`. Its
+`tags` dictionary can gain new keys at run time, so the application uses a
+map. The following example reads both, adds a file and a tag, then writes
+the updated manifest.
+
+[source,cpp]
+----
+include::{examples}/bencode/mapping.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/mapping.expected[]
+----
+
+The specialization of `adapters::field_name` identifies one member by
+pointer. It replaces `paths` with the wire key `file list` for both reading
+and writing. Put the specialization next to the description, before the
+first use of that mapping in every translation unit. All other fields use
+their described names. The wire names determine canonical order, so
+`file list` precedes `name`, and the new map key `env` precedes `team`
+regardless of hash table iteration order.
+
+[#bencode-names]
+==== Name precedence
+
+A record key is resolved once, at compile time, before ordering and collision
+detection. A non-null `adapters::field_name<&T::m>` wins. Otherwise a non-null
+`webcpp::wire::field_name<&T::m>` applies, the name shared by every WebCPP
+format. Otherwise the described identifier is the key. An explicit empty view
+is a name, so `""sv` selects an empty key even when a shared name exists.
+A losing name is an ordinary unknown key on input. Both specialization points
+are inline variables. Declare each specialization in a header included by
+every translation unit that uses the type, so that all of them see the same
+key.
+
+[#bencode-schema]
+=== Record and destination requirements
+
+Describe each record once. The member names can include arbitrary bytes.
+Use a counted string view for embedded zeroes. An explicit empty string literal
+selects a zero-length key. The default null view keeps the described name.
+The same mapping applies to `parser_for<T>`, `adapters::project`, `serializer`,
+<<bencode-codecs,WebCPP Codecs>> and the <<bencode-wire,shared Wire
+algorithms>>. Combine the following types at any level of a finite schema.
+
+[cols="1,2,3",options="header"]
+|===
+|Wire kind |Application type |Conversion rule
+|Integer |Signed or unsigned integer up to 64 bits |Check the destination range before assignment. Booleans and character code units require an explicit application policy.
+|Byte string |`std::string` |Copy all octets, including embedded zeroes.
+|List |Sequence of supported values |Preserve element order, including in nested lists.
+|Dictionary |Boost.Describe record |Require each named member exactly once. Reject unknown and missing keys.
+|Dictionary |Map from `std::string` to a supported value |Accept dynamic binary keys and emit them in ascending unsigned byte order.
+|===
+
+A record must have a nonempty set of required public members. Use distinct
+wire names within each record. Name collisions make the mapping unavailable
+at compile time. Make records default constructible, move constructible and
+move assignable. Recursive types that refer back to themselves require an
+application handler or direct navigation with views.
+
+A sequence source provides a const forward range of stable references.
+A sequence destination also provides `clear()` and `push_back()`. The adapter
+checks insertion success when the container returns a boolean or an iterator
+and boolean pair. For a sized sequence it also checks that the size grows.
+An unsized destination whose `push_back()` returns void must append exactly
+one element whenever it returns normally. A unique name conflict in a
+secondary index yields `sink_error`.
+
+Use a unique-key map such as `std::map`, `std::unordered_map` or
+`boost::container::flat_map`. The wire requires strictly increasing keys
+even when the target container could reorder them. If the map considers
+two distinct wire keys equivalent, insertion fails with `sink_error`.
+The writer borrows one pointer per entry of each active map. It checks for
+existing byte order before sorting the pointers. This storage is separate
+from the wire size limits. The input handler retains the current and previous
+dynamic keys for each open map. Static field names need no fragment buffer.
+An application `bencode_cursor` overload selects a custom root traversal.
+Nested members of the automatic traversal follow their described schema.
+
+Keep the destination alive and separate from the input. Direct parsing clears
+a root collection at document start and commits each complete entry. Use
+`codecs::decode_into(bencode::format{}, input, out)` to reuse a destination.
+After a failure it can hold a partial update, including a full record if
+trailing bytes were detected. Use `codecs::decode<T>` and publish the
+result only on success when updates must be atomic.
+For fragments use `parser_for<T>` and check both framing and completion.
+To reuse an existing index, `adapters::project` maps a canonical subtree.
+
+[#bencode-pull]
+=== Drain a serializer
+
+`codecs::encode` returns an owning byte sequence. For a binary string,
+select `codecs::tokens::return_string`. Use `serializer` for output in
+blocks. Calling `reset(&source)` binds a new traversal, abandons pending work
+and emits nothing. Keep the source and all referenced data alive and
+unchanged until the final read or another reset. Even a change to a string
+inside a record can invalidate a pending fragment. Each `read` returns a view into the supplied
+buffer. Consume or copy it before reusing the buffer. `done()` becomes true
+after the final byte. Source and output storage must be disjoint.
+
+A zero-sized pending read reports `insufficient_buffer` and can be retried.
+Discard the entire message after a fatal error. Cursor construction and
+retained key storage may allocate. Application or allocation exceptions can
+propagate even with an error-code overload. Reset after an adapter exception.
+
+[#bencode-wire]
+== Share the mapping with WebCPP Wire
+
+The typed adapters are built on `webcpp::wire`, the format-independent
+mapping library. Wire discovers the described members, resolves their names,
+precomputes the key orders and implements the destination policies, the
+output traversal and the projection. `adapters::wire_binding` supplies the
+Bencode parts: integer and `std::string` leaves, byte string keys, unsigned
+byte key order, nonempty records and the Bencode error codes. The `bencode_cursor` protocol selects the
+application traversal. `codecs::decode_into` and `parser_for<T>` share a
+handler that matches keys fragment by fragment in canonical order without
+buffering them.
+
+The same binding connects Bencode to any Wire algorithm. The example fills a
+record with `wire::typed_reader` from a cursor, copies the document through
+`wire::forward` into an encoder and shows a refused event.
+
+[source,cpp]
+----
+include::{examples}/bencode/wire.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/wire.expected[]
+----
+
+`adapters::wire_cursor` borrows a `cursor` and presents it as a
+`wire::event_cursor`. It allocates nothing and copies no payload.
+
+[cols="1,2",options="header"]
+|===
+|Native events |Generic event
+|`dictionary_begin`, `dictionary_end` |`begin_map`, `end_map`, without a count
+|`array_begin`, `array_end` |`begin_array`, `end_array`, without a count
+|`key` |`bytes` at position `key`
+|`bytes_begin` through `bytes_end` |One `bytes` event with the whole payload and its length as count
+|`integer_begin` through `integer_end` |One `integer` event for every value from -2^64^ to 2^64^ - 1, otherwise one `decimal` event with the exact spelling
+|`document_begin`, `document_end` |Nothing. Each root value has position `root` and depth zero.
+|===
+
+No generic event is partial. Offsets and payloads are those of the native
+events, so they stay valid with the input. The adapter reports the native
+cursor's end, failure and Bencode error code. It can start at any native
+event, so an application may step the native cursor and then hand over to
+a new adapter. Once an adapter is in use, the native cursor must not be
+stepped directly: the adapter's next `next` or `skip` then fails with
+`invalid_state` instead of acting on a stale event.
+
+Generic events carry no length spelling, so the adapter accepts canonical
+lengths only. Over a cursor with `parsing_mode::inspect`, a key or byte
+string whose length has a redundant leading zero fails with
+`non_canonical_encoding` at the start of the string, where a strict reader
+fails. `codecs::decode_into` refuses the inspection policy and `adapters::project`
+refuses a flagged subtree, so no typed path accepts such input, and
+forwarding never rewrites it into a different encoding. The adapter keeps
+this failure, like the native one, and `failure()` reports its offset.
+
+`adapters::event_writer` wraps a push `encoder` for `wire::forward` and
+`wire::encoder_visitor`. It accepts containers with any count, integers,
+exact decimals, byte strings and text.
+A byte string becomes a key whenever the encoder expects one, which
+`encoder::expects_key()` reports. Text is written as the byte string of its
+octets, because Bencode has a single string kind: the difference between text
+and bytes does not survive a round trip. Null, booleans, floating values,
+tags, extensions, native values and fragments are refused with
+`wire::errc::unsupported_value` before the encoder sees them. The encoder
+still checks key order, nesting, budgets and decimal spelling and reports
+Bencode codes. Forwarding the generic events of a canonical document
+reproduces it byte for byte, even when the pump stops and resumes.
+
+`wire::typed_reader<T, adapters::wire_binding>` driven by the cursor fills
+the same destinations with the same error codes as `codecs::decode_into` on the
+mapping fixtures. The checked differences come from the two readers:
+
+* The cursor checks key order like the index. An unordered or repeated key
+  in a record fails with `unordered_dictionary_keys` or
+  `duplicate_dictionary_key`, where `codecs::decode_into` reports `conversion_failed`.
+* `codecs::decode_into` checks a key or a string kind from its length prefix. The
+  cursor delivers a value only after its whole token was read. When that token
+  is also truncated, `codecs::decode_into` reports the mapping error and the cursor
+  the truncation.
+* `codecs::decode_into` clears a root sequence or map at document start. The typed
+  reader clears it at its first event, so an input that fails before its
+  first value leaves the destination untouched.
+* Only the typed reader can skip unknown record keys, with
+  `wire::unknown_keys::ignore`. The skipped value is still checked.
+
+The differential test counts the first two differences over its fixtures,
+its seeded corpus and every single-byte replacement of a nested document:
+459 key-order cases and 39 truncation cases. It fails on any other
+difference and on a destination that either path changed.
+
+Choose `codecs::decode_into` for decoding, and the Wire path to combine Bencode with
+generic algorithms or other formats.
+
+[#bencode-codecs]
+== Use WebCPP Codecs
+
+Include `webcpp/data_formats/bencode/codecs.hpp` and select the optional B2 target
+`/webcpp/data_formats//bencode_codecs`. The adapter specializes the public `value_codec`
+extension for `bencode::format`. Its output is bytes. The embedded zero in
+the next example survives a complete conversion.
+
+[source,cpp]
+----
+include::{examples}/bencode/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bencode/codecs.expected[]
+----
+
+The encoder measures the exact size before writing into a supplied span.
+A short span is left unchanged. The measure and write passes require a
+repeatable, stable source. When an output budget would be exceeded,
+`encoded_size` returns `SIZE_MAX` and Codecs reports `input_too_long`.
+The native encoder reports `output_limit_exceeded`. Both decoding
+operations reject trailing bytes. Use `codecs::decode<T>` for a fresh
+value returned only on success. A late failure in `codecs::decode_into`
+can leave updated fields in the existing destination.
+
+[#bencode-boost-json]
+== For Boost.JSON and CBOR users
+
+Boost.JSON can also
+https://www.boost.org/doc/libs/1_93_0/libs/json/doc/html/conversion/direct_conversion.html[convert application types directly].
+Bencode follows these calling conventions and implements its own grammar.
+The code in the examples needs no JSON tree, JSON parser or textual JSON
+serialization.
+
+[cols="1,1,2",options="header"]
+|===
+|Boost.JSON |WebCPP Bencode |Contract
+|`basic_parser<Handler>` |`basic_parser<Handler>` |Pass `more`, a pointer, a byte count and an error code. Bencode has byte lengths and exact decimal fragments.
+|`parser_for<T>`, `parse_into` |`parser_for<T>`, `codecs::decode_into` |Read a supported application type. Bencode checks the complete described schema.
+|`serialize`, `serializer` |`codecs::encode`, `serializer` |Use a complete byte sequence or caller buffers. The Bencode writer emits canonical binary bytes.
+|`value`, `parser`, `stream_parser` |`views::parse_view` for navigation |The index borrows immutable input. Application containers own edits.
+|`value_from`, `value_to` |`adapters::project` or direct decoding |A described schema maps wire fields to members. JSON DOM customization hooks are outside this path.
+|`storage_ptr` |A standard PMR resource for index storage |The caller controls the resource lifetime separately from the wire bytes.
+|===
+
+The reusable implementations include
+https://www.boost.org/doc/libs/1_93_0/libs/charconv/doc/html/charconv.html#api_ref_from_chars[Boost.Charconv]
+for numeric conversion and
+https://www.boost.org/doc/libs/1_93_0/libs/system/doc/html/system.html#ref_resultt_e[Boost.System]
+for results and error codes. The record adapter uses Boost.Describe and
+Boost.Mp11 directly. The pull writer stores a move-only cursor with
+https://github.com/boostorg/compat/blob/boost-1.93.0/include/boost/compat/move_only_function.hpp[Boost.Compat].
+Compare the public
+https://www.boost.org/doc/libs/1_93_0/libs/json/doc/html/ref/basic_parser.html[JSON event parser]
+and
+https://www.boost.org/doc/libs/1_93_0/libs/json/doc/html/ref/serializer/reset.html[JSON serializer reset]
+contracts when porting code.
+
+JSON has text, booleans, nulls and floating-point numbers. CBOR distinguishes
+byte strings from text, supports tags and can carry non-string map keys.
+Bencode has a single byte-string kind and exact decimal integers. A direct
+mapping into JSON would need explicit rules for arbitrary octets, binary keys
+and magnitudes outside its integer types. The application decides such mappings.
+There are no implicit Base64, boolean or missing-value conventions.

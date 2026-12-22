@@ -1,0 +1,187 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+// The optional Codecs integration: the shared file_entry and manifest
+// through codecs::encode, codecs::decode and codecs::encoded_size, exact
+// sizes, short outputs, refusals with their MessagePack codes, the text
+// policy and the format's options.
+
+#include "support/common.hpp"
+#include "support/model.hpp"
+
+#include <webcpp/data_formats/message_pack/codecs.hpp>
+
+#include <boost/container/vector.hpp>
+#include <boost/core/lightweight_test.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace test;
+namespace codecs = webcpp::codecs;
+namespace formats = mp::formats;
+using model::file_entry;
+using model::manifest;
+using files = boost::container::vector<file_entry>;
+
+static_assert(codecs::encodable<file_entry, formats::message_pack_t> &&
+              codecs::decodable<file_entry, formats::message_pack_t>);
+static_assert(codecs::encodable<manifest, formats::message_pack_t> &&
+              codecs::decodable<manifest, formats::message_pack_t>);
+static_assert(codecs::encodable<files, formats::message_pack_t> &&
+              codecs::decodable<files, formats::message_pack_t>);
+static_assert(codecs::encodable<std::array<file_entry, 2>, formats::message_pack_t>);
+static_assert(!codecs::decodable<std::array<file_entry, 2>, formats::message_pack_t>);
+static_assert(!codecs::encodable<long double, formats::message_pack_t>);
+
+std::vector<std::uint8_t> octets(bytes const& b) {
+    std::vector<std::uint8_t> out;
+    for (auto const x : b) {
+        out.push_back(std::to_integer<std::uint8_t>(x));
+    }
+    return out;
+}
+
+void round_trip() {
+    auto const entry = octets(hex(model::file_entry_hex));
+    auto const one = codecs::encode(formats::message_pack, model::demo_entry);
+    BOOST_TEST(one.has_value());
+    if (one) {
+        BOOST_TEST(*one == entry);
+    }
+    auto const decoded = codecs::decode<file_entry>(formats::message_pack, entry);
+    BOOST_TEST(decoded && *decoded == model::demo_entry);
+
+    auto const m = octets(hex(model::manifest_hex));
+    BOOST_TEST_EQ(codecs::encoded_size(formats::message_pack, model::demo_manifest), m.size());
+    auto const two = codecs::encode(formats::message_pack, model::demo_manifest);
+    BOOST_TEST(two && *two == m);
+    auto const back = codecs::decode<manifest>(formats::message_pack, m);
+    BOOST_TEST(back && *back == model::demo_manifest);
+
+    files const list{{.name = "a", .size = 1}, {.name = "b", .size = 2}};
+    auto const out = codecs::encode(formats::message_pack, list);
+    BOOST_TEST(out.has_value());
+    if (out) {
+        auto const again = codecs::decode<files>(formats::message_pack, *out);
+        BOOST_TEST(again && *again == list);
+    }
+
+    // A payload larger than the serializer's buffer, every octet value included.
+    file_entry big{};
+    for (unsigned i = 0; i < 10240; ++i) {
+        big.name.push_back(static_cast<char>('a' + (i % 26)));
+    }
+    big.size = 1;
+    auto const large = codecs::encode(formats::message_pack, big);
+    BOOST_TEST(large.has_value());
+    if (large) {
+        BOOST_TEST_EQ(large->size(), codecs::encoded_size(formats::message_pack, big));
+        auto const copy = codecs::decode<file_entry>(formats::message_pack, *large);
+        BOOST_TEST(copy && *copy == big);
+    }
+}
+
+void exact_outputs() {
+    auto const m = octets(hex(model::manifest_hex));
+    std::array<std::uint8_t, 64> raw{};
+    raw.fill(0xcc);
+    auto const exact = codecs::encode(formats::message_pack, model::demo_manifest,
+                                      std::span<std::uint8_t>(raw).first(m.size()));
+    BOOST_TEST(exact && *exact == m.size());
+    BOOST_TEST(std::equal(m.begin(), m.end(), raw.begin()));
+    BOOST_TEST(raw[m.size()] == 0xcc);
+
+    raw.fill(0xcc);
+    auto const short_result = codecs::encode(formats::message_pack, model::demo_manifest,
+                                             std::span<std::uint8_t>(raw).first(m.size() - 1));
+    BOOST_TEST(!short_result);
+    if (!short_result) {
+        BOOST_TEST(short_result.error() == codecs::error::output_too_small);
+    }
+    BOOST_TEST(std::ranges::all_of(raw, [](auto x) { return x == 0xcc; }));
+}
+
+void refusals() {
+    // Invalid UTF-8 in a std::string: refused by default, accepted when opaque.
+    file_entry const odd{.name = "\xff", .size = 1};
+    BOOST_TEST_EQ(codecs::encoded_size(formats::message_pack, odd), 0u);
+    auto const refused = codecs::encode(formats::message_pack, odd);
+    BOOST_TEST(!refused);
+    if (!refused) {
+        BOOST_TEST(refused.error() == mp::errc::invalid_utf8);
+    }
+    formats::basic_message_pack_t<mp::text_policy::opaque> const opaque{};
+    auto const raw = codecs::encode(opaque, odd);
+    BOOST_TEST(raw.has_value());
+    if (raw) {
+        BOOST_TEST(!codecs::decode<file_entry>(formats::message_pack, *raw));
+        auto const back = codecs::decode<file_entry>(opaque, *raw);
+        BOOST_TEST(back && *back == odd);
+    }
+
+    // Decoding refuses trailing bytes, cut input and closed record errors.
+    auto with_suffix = octets(hex(model::file_entry_hex));
+    with_suffix.push_back(0xc0);
+    auto const trailing = codecs::decode<file_entry>(formats::message_pack, with_suffix);
+    BOOST_TEST(!trailing);
+    if (!trailing) {
+        BOOST_TEST(trailing.error() == mp::errc::trailing_data);
+    }
+    auto const unknown =
+        codecs::decode<file_entry>(formats::message_pack, octets(hex("81 a1 78 c0")));
+    BOOST_TEST(!unknown);
+    if (!unknown) {
+        BOOST_TEST(unknown.error() == mp::errc::unknown_field);
+    }
+
+    // The format's mapping policy and budgets apply.
+    formats::message_pack_t lenient{};
+    lenient.mapping.unknown = webcpp::wire::unknown_keys::ignore;
+    auto const extra =
+        octets(hex("83 a4 6e 61 6d 65 a4 64 65 6d 6f a6 6c 65 6e 67 74 68 2a a1 78 c0"));
+    auto const ignored = codecs::decode<file_entry>(lenient, extra);
+    BOOST_TEST(ignored && *ignored == model::demo_entry);
+    formats::message_pack_t tight{};
+    tight.writing.max_output_bytes = 4;
+    BOOST_TEST_EQ(codecs::encoded_size(tight, model::demo_entry),
+                  (std::numeric_limits<std::size_t>::max)());
+    auto const too_long = codecs::encode(tight, model::demo_entry);
+    BOOST_TEST(!too_long);
+    tight.reading.max_depth = 0;
+    auto const too_deep = codecs::decode<file_entry>(tight, octets(hex(model::file_entry_hex)));
+    BOOST_TEST(!too_deep);
+    if (!too_deep) {
+        BOOST_TEST(too_deep.error() == mp::errc::depth_limit_exceeded);
+    }
+
+    // The deterministic profile orders keys.
+    formats::message_pack_t sorted{};
+    sorted.writing.profile = mp::encoding_profile::deterministic;
+    manifest const m{.files = {}, .tags = {{"b", ""}, {"a", ""}}};
+    auto const ordered = codecs::encode(sorted, m);
+    BOOST_TEST(ordered.has_value());
+    if (ordered) {
+        BOOST_TEST_EQ(hex_of(std::as_bytes(std::span(*ordered))),
+                      "82a47461677382a161a0a162a0a566696c657390");
+    }
+}
+
+}  // namespace
+
+int main() {
+    round_trip();
+    exact_outputs();
+    refusals();
+    return boost::report_errors();
+}

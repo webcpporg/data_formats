@@ -1,0 +1,12 @@
+82a566696c65739182a46e616d65a464656d6fa66c656e6774682aa47461677381a16ba176
+decode_into:
+  demo: 42 bytes
+  tag k=v
+project:
+  demo: 42 bytes
+  tag k=v
+5 reads, same bytes: yes
+closed record: unknown_field
+ignoring unknown keys: ok
+utf8 policy: invalid_utf8
+opaque policy: 2 bytes kept

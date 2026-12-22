@@ -1,0 +1,206 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bencode-performance]
+== Earlier measurements for Bencode
+
+These figures describe the earlier standalone implementation. Operation
+names in the archived data identify the paths measured at that revision.
+The unified library needs a new run before comparing its performance.
+
+Choose the measurement that matches the application.
+For one field in a torrent, start with `views::find_view`.
+For repeated access to the same bytes, include the cost of building the index
+once and the cost of each visit. For an application record, compare
+`codecs::decode_into` with the combined cost of indexing and projection.
+The <<bencode-measurements,native operation tables>> also cover event delivery,
+fragmented input and canonical output.
+The <<bencode-browser-benchmarks,browser tables>> include the cost of moving
+bytes between JavaScript and WebAssembly.
+
+The recorded application timings predate the
+<<bencode-mapping,nested record and map support>>. They describe the
+flat-record builds identified in the measurement archive. They do not
+measure the cost of sorting dynamic keys or converting nested records.
+They also predate the <<bencode-cursor,pull cursor>> and its rows in the
+native suite, `cursor` and `cursor_typed`.
+
+[#bencode-browser-benchmarks]
+=== WebTorrent and WebAssembly
+
+Which runtime will use the result?
+For an application passing byte arrays between JavaScript and Wasm, read
+the *Wasm + copies* column first. For a pipeline that already keeps data
+in Wasm, use the *Wasm* column. Lower times are better.
+
+The JavaScript column uses the public `encode` and `decode` functions of
+https://github.com/webtorrent/node-bencode/tree/41336c98902a1ac2646373f8906c7559648c1969[bencode 4.0.1].
+https://github.com/webtorrent/webtorrent/tree/e75f75c7ac6b755c2eb36842c51806da8ff560ff[WebTorrent 3.0.21]
+uses this codec through `parse-torrent` 11.0.24. We checked eight source
+files from the codec and `uint8-util` 2.3.2 against the published WebTorrent
+browser source map. The benchmark runs the isolated codec. Client startup,
+networking, hashing and metadata validation are outside the measurement.
+
+Decode, encode and round trip::
+`small` is a record with three binary bytes, including zero and 0xff.
+`binary` carries a 262,140-byte payload. `records` contains 1,024 objects
+with an integer `id` and a binary `payload`. Decode builds a fresh owning
+result in each runtime. The earlier WebCPP benchmark used a known record type.
+JavaScript constructs dynamic objects. Encode starts with prepared objects
+and produces fresh bytes. A round trip decodes and re-encodes in one call.
+The harness checks complete input consumption, payload ownership and
+byte-for-byte output outside the timed loops.
+Read field::
+Both implementations return the same 20 bytes from `a.id` in a DHT ping,
+or the same `info.name` from one of three libtorrent 2.1.3 fixtures.
+WebCPP builds a strict borrowed index and performs two lookups.
+JavaScript decodes the complete object and selects the field. These rows
+compare the cost of obtaining a field. They cannot establish an equivalent
+round trip for v2 torrents with binary dictionary keys.
+Transfers::
+Both Wasm columns include calls from JavaScript. The resident case reads
+from Wasm memory and exposes a borrowed output. The other case copies input
+for decode, round trip and field reads. It returns a fresh JavaScript byte
+array for encode, round trip and field reads. Decoded objects stay in their
+own runtime in both cases. Applications that need a JavaScript object from
+Wasm must also account for that translation.
+
+In this run WebCPP had a lower median with copies in 12 of 13 Chrome
+cases and five of 13 Firefox cases. Both browsers favored the Wasm
+path for reading a name from each torrent. For the 1,024-object round trip,
+WebCPP took 718 microseconds in Chrome and 4,620 in Firefox. JavaScript
+took 11,415 and 3,995 microseconds respectively.
+
+Returning a large byte array changes the outcome. For `binary` encoding,
+resident Wasm took 19 microseconds in Chrome and 27 in Firefox. Returning
+a fresh JavaScript array raised those times to 178 and 189 microseconds.
+The JavaScript codec took 161 and 114 microseconds respectively.
+
+include::browser-results.adoc[]
+
+[#bencode-browser-method]
+==== Reading the browser measurements
+
+The browser builds ran headless on Linux x86-64 with an Intel Xeon Platinum
+8573C. Emscripten 6.0.11 compiled the {cpp}23 program with Boost 1.93.0,
+`-O3 -DNDEBUG -fno-exceptions` and 16 MiB of fixed linear memory.
+The size of this buffer does not measure peak heap use. Browser results
+omit instruction and heap counts because there was no comparable counter
+for the two runtimes.
+
+Each browser started in a fresh process for each of three seeds. The page
+calibrated each batch to about 10 ms, warmed up for five batches and timed
+15 more with `performance.now()`. The order of implementations varied within
+each block. Each table cell reports the median of 45 batch means.
+The clock includes allocation and any garbage collection during the loop.
+It excludes loading and module instantiation. Process medians varied,
+especially when allocating binary buffers. For example, JavaScript binary
+decode in Chrome ranged from 422 to 3,225 microseconds across processes.
+Treat small differences as inconclusive. The counts above describe the
+observed medians, without a test of statistical significance.
+
+These are valid inputs with matching results for the specified operation.
+JavaScript and WebCPP differ on malformed input, key ordering and integers
+outside the safe JavaScript range. The proposal's `qualification/web`
+directory contains the workload generator, dependency lock, artifact hashes,
+3,510 raw batch measurements and the script that rebuilds both tables.
+
+[#bencode-view-comparison]
+=== Comparing borrowed views
+
+The following tables use an array of 1,024 objects with an integer `id`
+and a byte string `payload`. Its 41,814 bytes produce 5,121 logical entries
+including the root and every dictionary key.
+The input is already in memory. All readers return views of those bytes.
+
+Both libraries must accept exactly one complete document with canonical
+lengths, signed integers, unique keys and strictly increasing unsigned byte
+order. Each run limits input to 512 KiB, depth to 64 and integers to 20
+decimal digits to match libtorrent's reader. The WebCPP default remains
+4,096 digits. The harness compares the full ordered sequence of nodes and
+their byte intervals before timing. It never converts integers to machine
+numbers or copies all payloads.
+
+WebCPP before::
+The earlier view reader, before direct scalar writes and selective inlining.
+WebCPP automatic::
+The current reader with default index growth. It can append a complete key,
+byte string or integer directly when there is room in the index.
+WebCPP reserve 8,192::
+The same reader with `parse_options::initial_index_capacity` set to 8,192.
+This case assumes the caller knows the approximate number of records.
+libtorrent integrated::
+An experimental control built from
+https://github.com/arvidn/libtorrent/tree/87b77c039e98200e0e7625ddc5bdc55b44c7f2c1[libtorrent 2.1.3].
+It uses the original decoder and a copy of the soft validation pass with one
+extra check for negative zero and negative integers with a leading zero.
+This keeps binary payloads out of the additional check.
+libtorrent external::
+The public decoder and soft validation API plus an external check.
+It searches for `i-0` and, on a match, inspects the actual integer tokens.
+A matching sequence inside a byte string is legal. This search can dominate
+the cost on large binary inputs.
+
+The stock soft check alone accepted 62 additional invalid spellings in
+51,187 comparison cases. Both strict controls agreed with WebCPP on all
+cases in this suite. The tables below use the strict controls.
+
+include::view-results.adoc[]
+
+[#bencode-benchmark-choices]
+=== Choosing an index capacity
+
+In the 1,024-object case the estimate reduced ten allocations to one.
+Both WebCPP configurations retained 96 KiB. The automatic reader briefly
+held two buffers while growing. Its compact 12-byte records store both
+ends of each interval. The libtorrent index uses 8-byte tokens and derives
+the end from another token. On this input libtorrent retained less memory
+and built faster with Clang. WebCPP walked the ready index faster with
+both compilers. With Clang at `-O3` the combined times for automatic growth
+and the integrated control were within 0.3% of each other.
+
+Estimate from the number of keys and values. A 262,174-byte document with
+a single large payload needed only five records. Automatic growth requested
+192 bytes, while the same 8,192-record estimate requested 96 KiB.
+Leave the estimate at zero when the shape is unknown. Use caller-supplied
+slots for a hard bound. For a single original field, field selection can
+avoid allocating an index altogether.
+
+[#bencode-benchmark-method]
+=== How the view comparison was measured
+
+The Linux x86-64 run used an Intel Xeon Platinum 8573C, GCC 14.2 and
+Clang 19.1 with `libstdc++`, {cpp}23, Boost 1.93.0, `-DNDEBUG` and either
+`-O2` or `-O3`. Each executable ran on the same logical CPU.
+Five seeds each selected three warm-up blocks and 31 measured blocks
+in randomized reader order. The median uses the 155 batch averages
+per input, operation and reader.
+
+The ten inputs cover small and binary records, the array above, runs of
+integers, byte strings and empty lists, an index growth boundary, and three
+torrent fixtures including v2 and hybrid metadata. The counts across all
+inputs weight each input and compiler setting equally.
+
+The timer, instruction counter and allocation probe ran separately.
+Hardware counters were unavailable. Valgrind 3.24 Callgrind reports
+dynamic guest instructions (`Ir`). Each value is the median of three
+batches after subtracting the matching empty call. Allocation figures
+measure requested heap bytes. They exclude caller buffers, stack space,
+allocator overhead and process memory outside the measured operation.
+A reader can skip a string by its declared length, so throughput based on
+input bytes can exceed memory copy bandwidth.
+
+The Genesis reference retains the fixture recipes, commands and raw samples
+under `reference/qualification/views/`. Run `python3 measurements.py check`
+there to reproduce the tables from the recorded samples.
+
+The next measurements come from a separate run of the native suite in
+`bench/bencode/`. Its `lt_view` row times the stock decoder on valid input without the
+extra validation above. Its event counter omits key ordering. Use that suite
+to compare operations within a workload and the preceding tables for the
+strict reader comparison.
+
+include::measurements.adoc[]

@@ -1,0 +1,26 @@
+push parser, 65 bytes in fragments of 9:
+  document of 65 bytes
+  key part "name"
+  key ""
+  text of 13 bytes follows
+  string part "stre"
+  string part "amed text"
+  string ""
+  key "n"
+  int64 7
+  key "list"
+  array
+  int32 1
+  int32 2
+  end of array
+  end of document, 3 elements
+typed, one byte at a time: ok, name "streamed text", n 7, 2 list items
+generic cursor over two documents:
+  key "name" at depth 1
+  key "n" at depth 1
+  key "list" at depth 1
+  key "name" at depth 1
+  key "n" at depth 1
+  key "list" at depth 1
+drive: completed
+truncated: document_overrun at offset 0

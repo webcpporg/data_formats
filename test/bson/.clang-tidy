@@ -1,0 +1,29 @@
+# The tests inherit the superproject's configuration and switch off one check
+# and two options.
+#
+# bugprone-unchecked-optional-access reports an optional that a test reads
+# where its value must be there. Either the test has asserted it first, with
+# `if (!BOOST_TEST(x.has_value())) { return; }`, and BOOST_TEST is a call
+# returning whether its condition held, which the checker does not look into;
+# or the test dereferences it after asserting, which fails the test as it
+# should. The library's headers are still analysed with it, through the
+# aggregate translation unit tools/lint/compile_commands.py writes.
+#
+# bugprone-exception-escape.CheckMain treats every test's main as a function
+# that should not throw. A test's main lets what a failing case throws, a
+# boost::system::system_error from value() on a failed result or a
+# std::bad_alloc, end the process uncaught, which fails the test as it should.
+# The check stays on for everything else: a noexcept function, a destructor,
+# a move or a swap.
+#
+# readability-function-cognitive-complexity.IgnoreMacros measures the test
+# control flow, not the internals of the assertion macros.
+---
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access
+CheckOptions:
+  - key: bugprone-exception-escape.CheckMain
+    value: 'false'
+  - key: readability-function-cognitive-complexity.IgnoreMacros
+    value: true

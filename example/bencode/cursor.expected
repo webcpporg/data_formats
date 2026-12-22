@@ -1,0 +1,10 @@
+Message at byte 0
+  skip a
+  skip q
+  t = aa
+  y = q
+Message at byte 56
+  skip r
+  t = aa
+  y = r
+Truncated: incomplete_string at byte 20

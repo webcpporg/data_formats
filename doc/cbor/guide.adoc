@@ -1,0 +1,300 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#cbor-start]
+== Read a value and handle a deferred error
+
+CBOR represents structured binary data using integers, bytes, UTF-8 strings,
+arrays, maps, tags, simple values and IEEE floating-point encodings.
+Use this library when a protocol, stored record or message requires those bytes.
+Its native wire implementation has no external CBOR backend.
+
+Use `/webcpp/data_formats//cbor` with Boost 1.93.0 and a {cpp}23 compiler.
+The Boost.JSON and document adapters also use Boost.Charconv.
+Run the first example from the WebCPP superproject root.
+
+[source,bash]
+----
+b2 libs/data_formats/example/cbor//cbor_inspect.output
+----
+
+The example borrows an array with a truncated second integer.
+Reading its root does not validate the unread descendants.
+Iteration returns the first value, then one owned diagnostic:
+
+[source,cpp]
+----
+include::{examples}/cbor/inspect.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/cbor/inspect.expected[]
+----
+
+Input must stay alive and unchanged until all derived views and iterators have
+been discarded. Diagnostics own their paths and offsets and survive the buffer.
+Completely validate before publishing application state when any unread error
+must reject the whole message.
+
+[#cbor-layers]
+== Choose an access layer
+
+[cols="1,2,2",options="header"]
+|===
+| Layer | Purpose | Storage and validation
+| Borrowed views | Inspect selected fields and encoded containers.
+| Borrow immutable bytes; validate as traversal demands.
+| Checked indexes | Apply standard forward-range algorithms.
+| Borrow input and exclusive caller-provided index records.
+| Event parser | Consume transport buffers without a DOM.
+| Fixed-capacity state; callback fragments have borrowed lifetime.
+| Byte cursor | Pull events from complete immutable input.
+| Same event model and parser rules.
+| Streaming encoder | Emit a balanced root into a sink.
+| Fixed state; deterministic maps use explicit key storage.
+| Whole-value codecs | Convert an application type or supported DOM.
+| Type-specific context controls DOM storage and scratch.
+| Wire mapping | Map described records, sequences and maps; see <<cbor-wire>>.
+| Optional target; projection, typed parsing, events and a pull serializer.
+|===
+
+The core convenience header is `webcpp/data_formats/cbor.hpp`.
+Optional codecs and DOM integrations have separate headers and B2 targets.
+View operations live under `webcpp::data_formats::cbor::views`; format and handler adapters
+live under `webcpp::data_formats::cbor::adapters`.
+
+[#cbor-ranges]
+== Navigate containers with algorithms
+
+Lazy arrays and maps yield results: inspect every result before using its value.
+Each malformed position appears once, then that iterator reaches its sentinel.
+Iterator copies have independent positions. Advancing can scan the encoded
+subtree being skipped, so it is not a constant-time operation.
+
+Maps yield key/value pairs in wire order and preserve arbitrary CBOR keys.
+There is no member search or implicit duplicate-key policy.
+A linear application search can stop at the first match; that does not validate
+the unread suffix or establish uniqueness.
+
+For standard forward-range algorithms, build a checked index with explicit
+`index_workspace` records. Construction validates the indexed extent and publishes
+a range only on success. The range is sized, common and borrowed. Copies,
+dereference and increment take constant work with respect to encoded subtree size.
+Records and input must both outlive the indexed range and its iterators.
+
+Binary search requires sorting under the same comparison and projection supplied
+to the algorithm. Deterministic encoded-key ordering is not generally application
+text ordering. Forward iterators make binary search linear in iterator increments
+even when comparisons are logarithmic. Indexing does not imply key uniqueness.
+
+[#cbor-events]
+== Consume transport buffers
+
+The incremental parser pushes typed callbacks. The `event_handler` adapter presents
+them as one callable taking an `event_view`. A byte cursor pulls the same events
+directly from the shared state machine. Only the push parser calls a handler.
+Pulling one event requires neither a callback nor a request to suspend parsing.
+
+Copying or moving a byte cursor preserves its position in both objects.
+Each cursor has its own open frames and can advance independently. Both still
+borrow the same input. Keep that buffer alive and unchanged until all cursors
+and borrowed payloads have been released. Construction and both forms of
+`reset` reject temporary owning ranges. When moving a push parser, the
+handler's own move contract governs whether the original handler remains usable.
+
+[source,cpp]
+----
+include::{examples}/cbor/events.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/cbor/events.expected[]
+----
+
+Advance by exactly the reported consumed byte count. A stopped callback already
+accepted its event; resuming does not repeat it. `item_complete` is terminal until
+reset, including for an additional empty write. Call `finish` at end of input to
+distinguish completion from truncation.
+
+Transport fragments and encoded string chunks differ. A provisional text fragment
+can end inside a UTF-8 code point. Validation completes at the chunk boundary.
+Do not publish application state based on provisional fragments before the
+enclosing operation succeeds. Callback side effects are not rolled back.
+The parser accepts one root. A cursor in sequence mode preserves absolute offsets
+and the cumulative byte and item limits across roots. After a single root the
+cursor reports trailing data on the call following the document end. An error
+remains visible until reset. Normal end returns an empty optional.
+
+The first operation checks the options. Reset starts a fresh check. A complete
+buffer is subject to the input size limit before its first event. Incremental
+input is charged as the parser consumes bytes. The parser and the structural
+scanner reserve bounded storage and construct frames only as values open.
+Checking a contiguous ASCII run together preserves each public chunk and
+fragment event, including an empty chunk.
+
+[#cbor-encoding]
+== Encode a balanced root
+
+A span sink writes into caller memory; a counting sink measures without storing.
+Each sink write is atomic. An encoder retains its first failure until reset.
+Reset supplies a new sink and starts a new root. Successful finish requires
+exactly one complete root, balanced containers/strings and no pending tags.
+Bytes accepted by earlier successful sink writes are not rolled back.
+
+General encoding preserves explicit floating-point width and raw payload.
+Deterministic profiles choose preferred encodings, shortest exact floats and
+canonical NaN. They reject indefinite lengths and require their selected encoded
+map-key order. The streaming encoder checks order and never sorts.
+Nested keys share an explicit arena; exhausted storage is a resource failure.
+
+[cols="1,2",options="header"]
+|===
+| Profile | Key order
+| General | Wire order is accepted.
+| RFC 8949 core deterministic | Lexicographic complete encoded keys.
+| RFC 8949 length-first | Encoded length first, then lexicographic bytes.
+|===
+
+Read-time profile checking and output profiles are separate explicit settings.
+Neither implicitly enables semantic or application schema validation.
+
+[#cbor-codecs]
+== Convert whole values
+
+Whole-value conversion uses webcpp::codecs and a `webcpp::data_formats::cbor::value_traits`
+specialization, or the Wire mapping for described types (<<cbor-wire-codecs>>).
+A type supplies reading and/or writing independently.
+Reading receives a value reader; writing receives an encoder. Both receive the
+selected concrete context. No intermediate JSON text is used.
+
+[source,cpp]
+----
+include::{examples}/cbor/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/cbor/codecs.expected[]
+----
+
+`adapters::with_context` stores the explicit conversion context.
+`adapters::with_diagnostics` observes native failures before codecs reduces them
+to an error code. A public conversion clears the collector exactly once, even
+on preflight failure. Pure size queries do not change it. A codecs preflight
+failure can return an error with an empty native CBOR collector.
+The wrappers compose in either order and preserve traits.
+
+Output allocation and DOM allocation are independent. A context never silently
+uses the output allocator for DOM construction.
+
+[#cbor-dom]
+== Select a DOM mapping
+
+[cols="1,2,2",options="header"]
+|===
+| CBOR value | Boost.JSON | Default document
+| Null, boolean, text | Direct | Direct
+| Arrays, text-key maps | Direct; duplicate keys fail | Direct; duplicate keys fail
+| Native integers | Exact signed/unsigned range | Exact numeric value
+| Byte strings | Rejected | Native bytes
+| Binary floating point | Double widening, signed zero preserved | Exact decimal value only
+| Tags 2, 3 and 4 | Rejected | Exact bignum/decimal mapping
+| Dates | Tagged values rejected | Opt-in date policy
+| Undefined, simple values, other tags | Rejected | Rejected
+|===
+
+Boost.JSON uses the context's storage pointer for DOM storage.
+Document supports owned storage with a capacity limit, or caller-provided
+external backing that must outlive the result. Its context also supplies
+nonoverlapping string, number and map-order scratch. Insufficient scratch fails
+without hidden heap fallback.
+
+Default document decimals never pass through binary floating point.
+The document API may normalize decimal cohorts; exact value is preserved,
+not original wire bytes or spelling. Binary 0.1 requires more precision than
+decimal128 and fails the exact default mapping. A JS numeric trait rejects
+decimal/integer inputs that would silently round into double.
+
+Dates are explicit: UTC RFC 3339 text at millisecond precision, or epoch seconds
+exactly representable in the selected integer/binary encoding. Unsupported leap
+seconds, out-of-range dates and lossy fractions fail. The policy selects the
+accepted tag and output encoding.
+
+Deterministic DOM output sorts using caller map-order scratch and the encoder key
+arena. Nested maps need storage for all simultaneously live ordering data.
+The DOM is not modified.
+
+[#cbor-errors]
+== Diagnose failures and bound work
+
+Native results contain an owned diagnostic: code, stage, optional physical offsets
+and bounded structural path. Input errors use actual physical locations.
+Output-only errors invent no input offset. Path truncation is explicit.
+The formatter writes transactionally into caller character storage without a
+trailing zero. Insufficient output leaves that storage unchanged.
+
+Syntax, UTF-8, tag semantics, conversion, resources and output are distinct error
+sources. Retain the diagnostic and render later without retaining input memory.
+
+Traits set compiled capacities: defaults are 64 container/embedded levels,
+64 leading tags and 16 path components. Runtime limits may lower, never enlarge,
+compiled capacities. Input size, concatenated string bytes, examined item count
+and output size have independent limits. Wire counts remain unsigned 64-bit
+until checked against machine sizes.
+
+Complete validation checks structure and UTF-8 by default. Known tags and
+duplicate-key equivalence are opt-in. Unknown tags remain opaque. Supported
+semantic tags include 0, 1, 2, 3, 4, 5 and 24. Embedded CBOR in fragmented
+tag-24 bytes is checked without joining it, preserving physical outer offsets.
+
+Each traversal has its own work budget; optional duplicate comparisons and
+embedded validation consume that budget. Independent traversals start new budgets,
+so applications should also limit their own repeated searches on hostile input.
+
+[#cbor-guarantees]
+== Guarantees
+
+. [[cbor-invariant-1]]Core operations allocate no dynamic memory, including errors.
+. [[cbor-invariant-2]]Core nesting uses bounded explicit state, without recursion.
+. [[cbor-invariant-3]]Borrowed input is never modified.
+. [[cbor-invariant-4]]Native diagnostics own their bounded paths and locations.
+. [[cbor-invariant-5]]The encoder's first failure remains sticky until reset.
+. [[cbor-invariant-6]]Lazy success makes no claim about unread descendants.
+. [[cbor-invariant-7]]Checked indexes publish only after complete extent validation.
+. [[cbor-invariant-8]]DOM mappings reject unsupported values without silent coercion.
+. [[cbor-invariant-9]]Optional integrations add no dependency to the core target.
+
+[#cbor-testing]
+== Test an application and the library
+
+Use literal CBOR bytes and explicit semantic fields as independent expectations.
+Round trips can hide matching encoder/decoder defects. Include truncated messages,
+diagnostic paths and failed prerequisites before accessing any result.
+
+The offline corpus has 338 fixtures pinned from CBOR WG and QCBOR, preserving their
+notices. The generated manifest records expectations, diagnostics, offsets and
+policy differences. Three valid deeply nested vectors exceed default depth limits.
+
+[source,bash]
+----
+b2 -a exception-handling=on,off libs/data_formats/test/cbor libs/data_formats/example/cbor
+----
+
+Acceptance covers every proper prefix of accepted fixtures and every two-part
+transport split of all fixtures, including rejected inputs. Byte-at-a-time and
+two multipart patterns also preserve semantic events and full diagnostics.
+Tests cover every binary16 payload, deterministic arenas, exact numbers,
+allocations and deterministic mutations. The fuzz entries cover readers,
+semantic and embedded validation, encoder state transitions, Wire and the
+JSON and document adapters.
+
+Core scanning is linear in visited bytes/headers. Lazy iteration may rescan
+subtrees; repeated searches repeat work. Duplicate validation can be quadratic
+in key count and consumes the work budget. Index construction is linear in
+validated bytes and needs one record per direct child or map pair.
+Deterministic DOM sorting uses comparison sorting plus encoded-key work.

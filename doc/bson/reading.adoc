@@ -1,0 +1,117 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-reading]
+== Reading
+
+[#bson-streaming]
+=== Streaming input: the parser and the cursors
+
+`basic_parser<Handler>` owns its handler and is fed with
+`write_some(more, data, ec)`, which returns the bytes it consumed. Input may
+be split at any byte, including inside a length, a type byte, a name or a
+fixed-width value. A write stops at the end of one root document; the bytes
+after it belong to the caller. The first error is kept until `reset()` or
+`fail()`. Handler callbacks return `bool` and take a trailing
+`boost::system::error_code&`; returning false, or setting the code, stops
+the parser (`handler_error` when the code is clear). A `_part` callback
+receives a fragment and more follow; the callback without the suffix
+receives the last fragment, which may be empty. `on_text_size` and
+`on_binary_size` are optional and detected with `requires`, as is
+`on_reset() noexcept`, which `reset()` calls so that a handler keeping state
+per root starts the next root clean, whatever ended the previous one.
+
+`parser_for<T>` is a parser whose handler fills an application value as
+fragments arrive (see <<bson-mapping>>). After a success, a refusal, a
+malformation or `fail()`, `reset()` readies it for the next root with the
+same destination.
+
+`cursor` reads a complete buffer. It is primed by its constructor:
+`current()` is the first event unless `done()`. `next(ec)` advances,
+`skip(ec)` consumes a whole document, array or code with scope while
+validating it, and failures are sticky. `framing::single` requires exactly
+one document filling the input (`trailing_data` otherwise);
+`framing::sequence` reads consecutive documents until the input ends. A
+truncated buffer is always an error, never a normal end. `wire_cursor`
+wraps a cursor as a `wire::event_cursor`, so generic algorithms such as
+`wire::drive` run over BSON; each BSON value becomes one generic event (the
+table is in <<bson-mapping-events>>).
+
+The program below feeds a document to the parser in fragments of nine
+bytes, fills a record one byte at a time with `parser_for`, prints the keys
+of two documents in a row with `wire::drive`, and reads a truncated buffer.
+
+[source,cpp]
+----
+include::{examples}/bson/streaming.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/streaming.expected[]
+----
+
+The first fragment ends just after the name `name` and before its
+terminator: the key arrives as a part and an empty final fragment. Fed in
+fragments, the parser can only report what it has seen: a malformation in
+the received prefix is found before the parser can know that the root is
+truncated. In one final write it reports exactly the error and offset of
+the cursor and the views.
+
+[#bson-views]
+=== Borrowed views
+
+`parse_view(input)` checks a whole document and returns a move-only
+`document_view` holding an index: one `index_record` of 24 bytes per value
+(the root, every element of every document and array, and the scope of a
+code with scope). The three overloads take a memory resource, a resource
+pointer, or caller storage of `index_record` (too little storage is
+`workspace_exhausted`; with a `max_depth` of 16 or less and
+`std::pmr::null_memory_resource()` for frames, nothing is allocated).
+
+`root()` returns a `value_view`; a temporary `document_view` cannot lend one
+(`root() &&` is deleted), and a temporary owning range is refused as input,
+both at compile time. A value has `kind()`, `offset()`, `encoded_bytes()`
+(the exact interval of the value), `element_bytes()` (type byte, name and
+value), `key()`, `payload()` and typed accessors returning
+`boost::system::result`: `as_double`, `as_string`, `as_javascript`,
+`as_symbol`, `as_binary`, `as_object_id`, `as_bool`, `as_datetime`,
+`as_regex`, `as_db_pointer`, `as_int32`, `as_timestamp`, `as_int64`,
+`as_decimal128`, `as_document`, `as_array`, `as_code_with_scope`, and the
+exact conversion `to_integer<T>()`. Nothing converts between types:
+`type_mismatch` reports a request for another type, `integer_overflow` an
+integer outside the requested type.
+
+`object_view` and `array_view` are forward, sized, borrowed ranges in
+encoded order. An object keeps repeated names: `find` and `at` return the
+first, `count` counts them all. The input and the document must outlive
+every value, range and span taken from them; spans refer to the input only.
+
+[#bson-native-types]
+=== A document with native types
+
+BSON has types no other generic model holds: ObjectId, UTC datetime,
+timestamp, decimal128, regular expressions, typed binary data, min and max
+keys, and the deprecated undefined, DBPointer, symbol and code with scope.
+The library reads, keeps and writes all of them exactly. The program writes
+one document of these types with the encoder, lists its elements with their
+exact intervals, copies it through generic events, and reads the native
+fields of a record.
+
+[source,cpp]
+----
+include::{examples}/bson/native_types.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/bson/native_types.expected[]
+----
+
+Decimal128 values are kept as their 16 bytes: no normalization and no text
+conversion. Binary subtype 0x02 (binary old) is delivered as its inner
+payload and written with its inner length again; subtypes 0x0A to 0x7F, not
+assigned by the specification, are kept as opaque bytes.

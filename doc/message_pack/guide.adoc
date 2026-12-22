@@ -1,0 +1,374 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#message_pack-overview]
+== What MessagePack carries
+
+MessagePack is a compact binary serialization format. This library follows
+the official specification,
+https://github.com/msgpack/msgpack/blob/8aa09e2a6a9180a49fc62ecfefe149f063cc5e4b/spec.md[msgpack/msgpack
+spec.md at commit 8aa09e2]. The specification defines nine types and, for most
+of them, several wire formats of different widths:
+
+[cols="1,3,2",options="header"]
+|===
+|Type |Wire formats |Example
+|Nil |`c0` |`c0`
+|Boolean |`c2` false, `c3` true |`c3`
+|Integer |positive and negative fixint, uint 8 to 64, int 8 to 64; from -(2^63^) to 2^64^-1 |`2a` is 42, `d0 df` is -33
+|Float |float 32 and float 64, IEEE 754 bits big-endian |`ca 3f 80 00 00` is 1.0
+|String (str) |fixstr, str 8, 16, 32; bytes meant as UTF-8 |`a1 61` is "a"
+|Binary (bin) |bin 8, 16, 32 |`c4 02 00 ff`
+|Array |fixarray, array 16, 32; the element count first |`93 01 02 03`
+|Map |fixmap, map 16, 32; the pair count first, keys of any type |`81 a1 61 2a` is {"a":42}
+|Extension (ext) |fixext 1, 2, 4, 8, 16 and ext 8, 16, 32; a signed type and opaque data |`d4 01 aa`
+|===
+
+The byte `c1` is never used and is always malformed. The extension type -1 is
+the predefined timestamp, in a 32, 64 or 96-bit layout. Counts and lengths
+always precede what they count, so a reader knows the size of every value
+from its head.
+
+Decoders of this library accept every legal width, minimal or not, as the
+specification's deserialization table implies. The encoder writes the
+smallest width by default, as the specification recommends, and writes any
+legal width on request.
+
+[#message_pack-start]
+== Quick start
+
+Use a {cpp}23 compiler and Boost 1.93.0, with this library in
+`libs/data_formats` of the WebCPP superproject. The target
+`/webcpp/data_formats//message_pack` supplies `webcpp/data_formats/message_pack.hpp` and
+every header but the optional Codecs integration, which the target
+`/webcpp/data_formats//message_pack_codecs` adds. The examples, tests and documentation
+select both, so check out Codecs and Secure before running them.
+
+[source,bash]
+----
+b2 libs/data_formats/example/message_pack//message_pack_quick_start.output
+----
+
+The program writes `{"a":42}`, indexes it and walks its events.
+
+[source,cpp]
+----
+include::{examples}/message_pack/quick_start.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/quick_start.expected[]
+----
+
+[#message_pack-choose]
+== Choose how to read and write
+
+Every input path steps one resumable recognizer, `detail::machine`, so the
+parser, the cursor and the views accept exactly the same documents with the
+same errors at the same offsets.
+
+[cols="2,3,3",options="header"]
+|===
+|API |Use when |Resources and lifetime
+|`basic_parser<Handler>` |Input arrives in fragments; events are consumed as they come |Payload fragments are valid during the callback only
+|`cursor` |Pulling events from a complete buffer, or driving Wire algorithms |Keep the buffer alive while events are used
+|`parse_view` |Navigating a complete document repeatedly |One index record per value; keep input and document alive
+|`codecs::decode_into` |Decoding a complete root straight into an application type |No index; the destination is filled as events arrive
+|`parser_for<T>` |Decoding an application type from fragments |The destination outlives the parser's use
+|`adapters::project` |Converting any value of a view into an application type |Navigates the index; reserves at most 1 MiB ahead of a sequence's elements
+|`encoder<Sink>` |Writing values operation by operation |The encoder checks each operation before writing
+|`codecs::encode` and `serializer` |Writing an application type, at once or into caller buffers of any size |The source stays unchanged until done
+|===
+
+[#message_pack-parser]
+== Push parsing
+
+`basic_parser<Handler>` consumes fragments of any size, including zero bytes,
+and stops at the end of one root, leaving any suffix to the caller. Its handler
+declares named callbacks such as `on_uint64`, `on_str_part` and `on_str`, or a
+single `on_event` that receives native events with full information. A str,
+bin or ext payload cut by a fragment boundary arrives in parts whose sizes add
+up to the declared length. Each named payload callback sees only the current
+fragment. Its byte count `n` includes that fragment and all earlier fragments
+of the same payload. The final callback receives the total payload length,
+even when its view contains only the last byte.
+
+The first failure is sticky until `reset()`, and `fail(ec)` stops the parser
+on the caller's behalf.
+
+A write whose `more` argument is false tells the recognizer that no byte
+follows: a declared length or count that the remaining bytes cannot satisfy
+fails at its head, as with the cursor and the views. A fragment that is not
+final cannot be judged that way, so malformed input split into fragments can
+report a later first error; acceptance never differs.
+
+[source,cpp]
+----
+include::{examples}/message_pack/streaming.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/message_pack/streaming.expected[]
+----
+
+[#message_pack-cursor]
+== The cursor
+
+`cursor` is primed by its constructor: unless `done()`, `current()` is the
+first event. `next(ec)` advances by one event and `skip(ec)` consumes a whole
+container. A truncated document is the error `incomplete`, never a silent end;
+the first failure makes `done()` true and is reported by every later call.
+With `framing::single` the input holds one root and trailing bytes are
+`trailing_data`; with `framing::sequence` roots follow one another, as in a
+MessagePack stream, and an empty input has no event.
+
+The cursor models `webcpp::wire::event_cursor`: its native event converts to
+`wire::event` without loss, so `wire::drive` and every other Wire algorithm run
+over it. The conversion maps nil to null, str to text, bin to bytes and ext to
+an extension whose signed type is in `subtype`; an integer keeps its sign, a
+float its width and raw bits, and a str, bin or ext fragment carries its total
+length in `count` and the payload bytes before it in `argument`. The typed
+reader assembles fragments by that convention, which Wire leaves to each
+format; it refuses with `invalid_state` fragments from another producer that
+lack a total or an offset, rather than keep part of the text.
+
+[#message_pack-views]
+== Views
+
+`parse_view(input)` validates one complete document and builds an index with
+one record per value, map keys included. The records live in a `std::pmr`
+vector from the resource the caller selects, or in caller storage, which makes
+the call allocation free:
+
+[source,cpp]
+----
+include::{examples}/message_pack/quick_start.cpp[tag=fixed,indent=0]
+----
+
+A `value_view` reports `kind()`, the exact wire `format()`, `offset()`,
+`encoded_bytes()` (the exact original interval, children included) and
+`payload()`. Typed accessors return `boost::system::result`: `as_bool`,
+`as_integer<T>` with an exact range check, `as_float_bits`, `as_double` (a
+binary32 value widened bit for bit), `as_float` (exact or `unsupported_value`),
+`as_str` (raw bytes), `as_utf8` (checked), `as_bin`, `as_ext` and
+`as_timestamp`. `as_array()` and `as_map()` give forward ranges; map keys can be
+of any type and may repeat, and `at(key)` returns the first str key with
+exactly those bytes. `descendants()` walks a subtree in preorder.
+
+The input, the caller storage and the document must outlive every handle.
+`document_view::root()` is deleted for a temporary document, `parse_view`
+refuses a temporary owning range, and `parse_view` returns a `parse_result`
+whose arrow operator is deleted on a temporary, so neither
+`parse_view(input).value().root()` nor `+parse_view(input)->root()+` compiles:
+keep the result in a variable before borrowing from it.
+
+[#message_pack-encoder]
+== The encoder
+
+`encoder<Sink>` writes one root through a sink compatible with
+`webcpp::wire::byte_sink`: `span_sink` fills caller storage, `count_sink`
+sizes, and `append_sink` grows a container. An lvalue sink is referenced and
+an rvalue sink is held, so an encoder can be returned by value. Direct str,
+bin and ext calls lend payloads to a `wire::borrowing_sink`. Keep the
+source alive and unchanged until delivery.
+
+Validation and capacity checks on a span or counting sink precede the
+first write of each call. For example, `str("abc")` requires four bytes.
+With three bytes free, a span sink stays unchanged. With separate
+`begin_str(3)` and `write_payload` calls the header from the first call
+remains if the second fails. An external sink can accept a header and
+then refuse a payload. `bytes_written()` includes every accepted span.
+
+The first failure is kept until `reset()`. Containers declare their count up
+front, and `end_array()` and `end_map()` write nothing but check that exactly
+the declared members were written. A second root is `trailing_data`, a missing
+member `count_mismatch`, a container closed with the wrong call
+`invalid_state`, and `finish()` reports `incomplete` for an unfinished root.
+
+By default every value takes its smallest format, a non-negative integer
+preferring the uint family. An overload taking a `format` writes exactly that
+width when it holds the value, so a decoder test can produce `d0 05` or
+`db 00 00 00 01 61`. `float32()` and `float64()` keep their width;
+`floating(double)` picks binary32 when that loses nothing, NaN payloads
+included. `begin_str`, `begin_bin` and `begin_ext` followed by
+`write_payload` stream a payload of a declared length. `write_event` writes any
+native event back with its exact format, so copying the events of a cursor
+reproduces its input byte for byte. A continuation must match the opening
+event's total, offset progression, family, format and extension type.
+Both `write_event` and the Wire event writer consume transient bytes
+before returning. This allows a parser to reuse its timestamp scratch
+or the caller to refill a transport buffer before a packet is drained.
+
+`encode_options` selects:
+
+* `compatibility`: the specification's compatibility mode, without str 8 and
+  without the bin family;
+* `validate_utf8`: refuse a str that is not well-formed UTF-8;
+* `timestamps`: whether a type -1 extension must hold a valid timestamp;
+* `profile`: `encoding_profile::deterministic` is a library policy, not part of
+  the specification: minimal integer, str, bin, ext, array and map formats only,
+  and map keys strictly increasing by their encoded bytes, which also makes
+  them unique (floats keep the width the caller chose);
+* budgets: `max_depth`, `max_output_bytes` and `max_key_bytes`, the bytes the
+  deterministic profile retains to compare keys.
+
+[#message_pack-serializer]
+== The serializer
+
+`serializer` is `webcpp::wire::basic_serializer` over this encoder: `reset(&value,
+options)` binds a stable application value, `read(buffer, ec)` fills a caller
+buffer of any nonzero size and may split any token, and `done()` reports
+completion. It holds one encoder operation at a time and borrows str, bin and
+ext payloads from the source, so it never renders the whole document. A zero
+capacity read is `insufficient_buffer` without progress, a read before any
+`reset` is `invalid_state`, and a failure persists until the next `reset` and
+invalidates every byte already produced. A buffer of exactly the remaining size
+can leave steps that write nothing, such as the end of a map: one more read
+completes them. `codecs::encode(fmt, value)` returns the complete output.
+
+[source,cpp]
+----
+include::{examples}/message_pack/manifest.cpp[tag=serializer,indent=0]
+----
+
+[#message_pack-errors]
+== Errors
+
+Native MessagePack errors use `boost::system::error_code` in the category
+`webcpp.message_pack`, whose fixed 64-bit identity spells "message_" in ASCII.
+Readers also give the absolute byte offset of the token that failed, or of the
+end of the input when a value was expected there. The values are stable.
+
+Codecs reports `codecs::error::input_too_long` for a saturated encoded size,
+including a refusal of the output budget. For a valid size that exceeds
+the caller's span, it reports `codecs::error::output_too_small`.
+Neither refusal writes to the span.
+
+[cols="1,2,4",options="header"]
+|===
+|Value |`errc` |Meaning
+|0 |`success` |The operation succeeded.
+|1 |`incomplete` |The input ended before the current value was complete, or an encoder root is unfinished.
+|2 |`reserved_marker` |The never-used marker `c1` appeared where a value was expected.
+|3 |`invalid_timestamp` |An extension of type -1 is not a valid 32, 64 or 96-bit timestamp.
+|4 |`trailing_data` |Bytes follow the single root the operation requires, or an encoder received a second root.
+|5 |`depth_limit_exceeded` |Containers are nested deeper than the configured depth.
+|6 |`input_limit_exceeded` |The document is longer than the configured input budget.
+|7 |`payload_limit_exceeded` |A str, bin or ext payload is longer than the configured budget.
+|8 |`item_limit_exceeded` |The document holds more values than the configured budget.
+|9 |`element_limit_exceeded` |An array or a map declares more members than the configured budget.
+|10 |`invalid_utf8` |Text is not well-formed UTF-8 where valid text is required.
+|11 |`type_mismatch` |The value has a different kind than the operation or the destination requires.
+|12 |`integer_overflow` |The integer is outside the range of the requested type.
+|13 |`key_not_found` |The map has no such key.
+|14 |`index_out_of_range` |The requested position is outside the array.
+|15 |`invalid_state` |The operation is not valid in the current state of the object.
+|16 |`invalid_argument` |The arguments are not valid for the operation.
+|17 |`handler_error` |A parser handler refused an event without an error code of its own.
+|18 |`insufficient_buffer` |The output storage cannot hold the next step.
+|19 |`output_limit_exceeded` |The output would exceed the configured budget.
+|20 |`count_mismatch` |A container or a payload received a different number of members or bytes than it declared.
+|21 |`length_overflow` |A length or a count does not fit the 32 bits MessagePack allows.
+|22 |`invalid_width` |The requested wire format cannot hold the value or is not allowed.
+|23 |`workspace_exhausted` |Caller-provided storage is exhausted.
+|24 |`allocation_failure` |Storage allocation failed.
+|25 |`unsupported_value` |A legal value has no lossless representation in the target.
+|26 |`missing_field` |A closed record lacks a required field.
+|27 |`unknown_field` |A closed record contains a field it does not describe.
+|28 |`duplicate_key` |A record repeats a key, or the deterministic profile sees a key twice.
+|29 |`sink_rejected` |A destination container refused a complete element or entry.
+|30 |`unordered_keys` |Map keys violate the order of the deterministic profile.
+|31 |`unsupported_shape` |The source shape cannot be expressed in MessagePack. The typed operations exclude sequences and maps of unknown size at compile time, so only Wire's traversal driven directly can report it.
+|===
+
+The typed mapping reports every condition Wire shares with the MessagePack
+code of the same name; Wire's `stopped`, which has none, stays in the
+`webcpp.wire` category. A sink reports its own codes, which the encoder keeps
+unchanged: `span_sink` reports Wire's `insufficient_buffer`. On the bridge,
+`wire::forward` and `adapters::event_writer` refuse an event MessagePack cannot
+represent with Wire's `unsupported_value`, whichever of the two refuses; the
+encoder keeps a refusal of the writer as its first error, in that category.
+
+With exceptions enabled, the overloads of `adapters::project` and the
+serializer's `read` that take no error code throw
+`boost::system::system_error`. `WEBCPP_DATA_FORMATS_MESSAGE_PACK_NO_EXCEPTIONS`, defined
+when WebCPP has no exceptions or by the developer, removes them; every other
+operation reports errors as values in both builds.
+
+[#message_pack-limits]
+== Limits and resources
+
+`parse_options` bounds every reader per root, and each budget is checked from
+the head of a value, with overflow-safe arithmetic, before anything is
+allocated or delivered for it:
+
+[cols="2,1,3",options="header"]
+|===
+|Option |Default |Bound
+|`max_depth` |64 |Simultaneously open arrays and maps
+|`max_input_bytes` |64 MiB |Bytes of one root
+|`max_payload_bytes` |64 MiB |Data bytes of one str, bin or ext
+|`max_items` |1,048,576 |Values in one root, keys and containers included
+|`max_array_elements` |262,144 |Declared elements of one array
+|`max_map_pairs` |262,144 |Declared pairs of one map
+|`timestamps` |`validate` |Whether type -1 extensions must be valid timestamps
+|`initial_index_capacity` |0 |First reservation of a growable view index
+|===
+
+The byte budget limits the root. A reader can inspect the next supplied
+marker to diagnose it. With a three-byte budget, `92 cc 80 01` fails with
+`input_limit_exceeded` at offset three. Replacing the last byte with `c1`
+produces `reserved_marker` there. Neither input delivers a second integer.
+
+Every value takes at least one byte, so an array header that declares more
+elements than bytes remain, or a map header that declares more than half as
+many pairs, fails at its head when the input is final. A map of N pairs has
+2N members, counted in 64 bits, so `df ff ff ff ff` cannot overflow a 32-bit
+`size_t`. No reader scans a payload or reads beyond a declared length.
+
+Nesting state takes 16 bytes per open container: sixteen inline slots that
+grow up to `max_depth`, or caller frames given as a `parser_workspace`, in
+which case a reader never allocates for nesting. A view takes one record per
+value: 12 bytes for inputs up to 4 GiB in a growable index, or one
+`index_record` per value in caller storage. The encoder holds nesting state
+and, under the deterministic profile only, the previous key of each open map
+in a `std::pmr` vector or in caller storage given as an `encoder_workspace`.
+The growable index and key vector are created with their first record or
+key byte. Caller storage and encoders that retain no key need neither
+container.
+
+In MSVC debug builds with checked iterators, each vector construction or
+move allocates a proxy through the vector's allocator. The library probes
+the resource first. With exceptions enabled, a resource that refuses every
+request yields `allocation_failure`. A resource that accepts a probe and
+then refuses the proxy, or refuses during a `noexcept` move, can still
+terminate the program in these builds.
+
+Typed reading can update destination fields as events arrive.
+It never reserves from a declared count. Projection reserves
+at most 1 MiB for a sequence before converting its elements. The input
+bounds the element count by its byte length. A larger reservation could
+let a small document force a large allocation for wide elements.
+
+[#message_pack-capabilities]
+== Capabilities per operation
+
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+|Capability |Parser |Cursor |Views |Encoder |Typed input |Typed output
+|Every legal width, minimal or not |yes |yes |yes |on request |yes |minimal
+|Exact wire format of each token |yes |yes |yes |yes |no |no
+|Map keys of any type |yes |yes |yes |yes |str and integers |str and integers
+|str bytes that are not UTF-8 |raw |raw |raw or checked |optional check |checked, or opaque by opt-in |checked, or opaque by opt-in
+|NaN payloads and signed zeroes |yes |yes |yes |yes |yes |yes
+|Extensions with signed types |yes |yes |yes |yes |timestamp only |timestamp only
+|Fragmented input |yes |no |no |n/a |`parser_for` |n/a
+|Fragmented output |n/a |n/a |n/a |payload streaming |n/a |serializer
+|Original bytes of a value |no |offsets |`encoded_bytes()` |n/a |no |no
+|Allocation-free mode |caller frames |caller frames |caller records and frames |caller key storage |no |no
+|===

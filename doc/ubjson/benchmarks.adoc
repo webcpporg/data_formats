@@ -1,0 +1,40 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#ubjson-benchmarks]
+== Earlier measurements for UBJSON
+
+These figures describe the earlier standalone implementation. Operation
+names in the archived data identify the paths measured at that revision.
+The original records workload stored its tags in `std::unordered_map`.
+The unified benchmark uses `std::map` for reproducible ordering across
+native and WebAssembly builds. It needs a fresh baseline because insertion
+costs also changed.
+
+The program `bench/ubjson/native.cpp` times every reader and writer on four
+deterministic corpora (a record of 27 bytes, a manifest of 1,024 entries,
+256 KiB of binary data, 16,384 numbers) in a release build (`-O3 -DNDEBUG`),
+after verifying each operation; `bench/ubjson/README.md` has the build command, the
+generator and seed, and the raw table. The measurements were taken on an
+Apple M5 Max with Apple clang 21.0.0 while other builds shared the machine,
+so they are pessimistic.
+
+[cols="2,1,1,1",options="header"]
+|===
+|Operation, manifest of 39,943 bytes |Median |Throughput |Notes
+|push parser events |79.0 us |482 MiB/s |native events, no conversion
+|cursor walk |85.8 us |444 MiB/s |
+|`parse_view` |100.4 us |380 MiB/s |growable index
+|`parse_into` |146.8 us |260 MiB/s |a hand-written handler takes 93.1 us
+|`adapters::project` on an index |34.0 us |1121 MiB/s |
+|`serialize` |121.7 us |313 MiB/s |a hand-written encoder loop takes 77.5 us
+|===
+
+For 256 KiB of binary data, `parse_view` takes 135 ns (the payload of
+`+[$U#n+` needs no index slot) and projection 3.09 us, while `parse_into`
+takes 4.0 ms: the Wire typed reader receives one event per byte. Prefer
+`parse_view` with `adapters::project` for large binary values. Linux,
+WebAssembly and browser timings are unavailable for this stage.

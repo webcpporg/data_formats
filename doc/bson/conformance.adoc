@@ -1,0 +1,178 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#bson-conformance]
+== Errors, capabilities and conformance
+
+[#bson-errors]
+=== Errors
+
+Native BSON errors use `bson::errc` in the category `webcpp.bson` (identity
+`0x62736f6e00000000`, the ASCII name). Values are stable and never reused.
+A reading failure carries the absolute offset named below, counted from the
+first byte given to the reader. A full `span_sink` and a zero-capacity
+serializer read report `wire::errc::insufficient_buffer`.
+
+Codecs reports `codecs::error::input_too_long` when the document size
+exceeds its configured budget. If the size is valid but the caller's
+span is too short, Codecs reports `codecs::error::output_too_small`.
+
+[cols="1,3,3",options="header"]
+|===
+|Value |Meaning |Offset
+|`negative_length` (1) |A document, string, binary or code with scope length is negative. |Its length field.
+|`document_too_short` (2) |A document or array declares fewer than 5 bytes. |Its length field.
+|`document_overrun` (3) |A document or array extends beyond its parent's terminator, its code with scope or the input. |Its length field.
+|`invalid_terminator` (4) |The last byte of a document is not 0x00. |That byte.
+|`unexpected_terminator` (5) |A 0x00 type byte before the last byte of a document. |That byte.
+|`unknown_element_type` (6) |A type byte outside 0x01-0x13, 0x7F and 0xFF. |That byte.
+|`unterminated_cstring` (7) |A name or regex string has no 0x00 before the terminator. |The string's first byte.
+|`element_overrun` (8) |A value reaches its document's terminator or beyond. |The value's first byte.
+|`invalid_string_length` (9) |A string, code, symbol or namespace declares length 0. |Its length field.
+|`unterminated_string` (10) |The byte after the declared content is not 0x00. |That byte.
+|`invalid_utf8` (11) |Text is not well-formed UTF-8. |The bad sequence's first byte.
+|`invalid_boolean` (12) |A boolean byte other than 0x00 and 0x01. |That byte.
+|`invalid_old_binary_length` (13) |Binary subtype 0x02 shorter than 4 bytes or with a wrong inner length. |The inner length field.
+|`invalid_code_with_scope_length` (14) |A code with scope below 14 bytes, or a scope that does not end at its total. |The code with scope length field.
+|`invalid_array_key` (15) |Strict array keys: a key other than the next index. |The key.
+|`unsorted_regex_options` (16) |Regex options not strictly ascending, where required. |The options' first byte.
+|`trailing_data` (17) |Bytes follow a single document. |The first such byte.
+|`incomplete_document` (18) |The input ends inside a root length, or the encoder finished before the root closed. |That length field.
+|`depth_limit_exceeded` (19) |Nesting beyond `max_depth`. |The value that would exceed it.
+|`document_too_large` (20) |A root beyond the configured or format size. |Its length field.
+|`size_limit_exceeded` (21) |A name, string or binary beyond its limit. |The name or value.
+|`element_limit_exceeded` (22) |Too many elements in a document or in the root. |The type byte that would exceed it.
+|`missing_key` (23) |Encoder: a value in a document without a key. |-
+|`unexpected_key` (24) |Encoder: a key outside a document or after another key. |-
+|`root_not_document` (25) |Encoder: the first operation does not open a document. |-
+|`embedded_null` (26) |Encoder: a name or regex string contains 0x00. |-
+|`invalid_state` (27) |An operation not valid in the current state; a serializer source changed between its passes. |-
+|`type_mismatch` (28) |A value of another BSON type than requested or mapped. |-
+|`key_not_found` (29) |A view lookup found no such name. |-
+|`index_out_of_range` (30) |A view lookup past the end of an array. |-
+|`integer_overflow` (31) |An integer outside the requested type. |-
+|`invalid_argument` (32) |Arguments incompatible with the operation. |-
+|`workspace_exhausted` (33) |Caller index storage is too small. |The value that needed a record.
+|`handler_error` (34) |A parser handler returned false with a clear code. |The rejected event.
+|`unsupported_value` (35) |A legal value with no lossless representation in the target. |-
+|`missing_field` (36) |A closed record lacks a field. |-
+|`unknown_field` (37) |A closed record holds an undescribed field. |-
+|`duplicate_key` (38) |A duplicate record field or Extended JSON member. |-
+|`sink_rejected` (39) |The destination refused an element or entry. |-
+|`allocation_failure` (40) |Index record or nesting frame allocation failed. |Bytes consumed through the last completed step.
+|`invalid_decimal128_text` (41) |A decimal numeral is malformed or cannot be represented exactly. |-
+|`invalid_extended_json` (42) |Malformed JSON or an invalid type wrapper. |-
+|===
+
+[#bson-capabilities]
+=== Capability matrix
+
+[cols="3,1,1,1,1,1,1",options="header"]
+|===
+|Capability |Parser |Cursor |Views |Encoder |Serializer |Typed
+|Every BSON 1.1 type, deprecated ones included |yes |yes |yes |yes |leaves only |leaves only
+|Input in fragments of any size |yes |no (stable buffer) |no (stable buffer) |- |- |`parser_for`
+|Exact intervals of values |offsets |offsets and slices |`encoded_bytes` |- |- |-
+|Repeated names kept in order |yes |yes |yes |yes |from maps |reported
+|Several documents in a row |prefix consumption |`framing::sequence` |one per call |one root per reset |one root per reset |one root
+|Allocation |none up to 16 levels |none up to 16 levels |records |sink only |length table |destination only
+|Output |- |- |- |seekable sinks |any buffer |-
+|===
+
+[#bson-checklist]
+=== Specification checklist
+
+Section numbers refer to the BSON 1.1 grammar at bsonspec.org. "Oracle"
+marks constructs also checked against the MongoDB BSON corpus, which the
+test `corpus` reads on every target (see <<bson-interoperability>>).
+
+[cols="2,3,1,1,1,3",options="header"]
+|===
+|Construct |Rule |Readers |Encoder |Oracle |Tests
+|document |int32 length counts itself and the terminator, at least 5, within the parent's terminator; terminator 0x00 |yes |yes |yes |`grammar`, `streaming`, `cursor`, `views`
+|e_name (cstring) |no 0x00 inside, before the terminator, strict UTF-8 |yes |yes (`embedded_null`) |yes |`grammar` keys, `encoder`
+|0x01 double |8 bytes, bits preserved |yes |yes |yes |`grammar` double bits
+|0x02 string, 0x0D code, 0x0E symbol |length includes the final 0x00, at least 1, 0x00 last, UTF-8, embedded zeroes allowed |yes |yes |yes |`grammar` strings
+|0x03 document, 0x04 array |a child never overruns its parent; array keys "0", "1", ... (strict by default) |yes |yes (generated keys) |yes |`grammar` arrays and documents
+|0x05 binary |length excludes the subtype; subtype 0x02 holds an inner length equal to the outer minus 4 |yes |yes |yes |`grammar` binaries
+|0x06 undefined, 0x0A null, 0x7F max key, 0xFF min key |no payload |yes |yes |yes |`grammar`
+|0x07 ObjectId, 0x09 datetime, 0x10 int32, 0x11 timestamp, 0x12 int64, 0x13 decimal128 |fixed widths, little-endian, ending before the terminator |yes |yes |yes |`grammar` fixed widths
+|0x08 boolean |exactly 0x00 or 0x01 |yes |yes |yes |`grammar` booleans
+|0x0B regex |two cstrings; option order preserved or required sorted |yes |yes (sorted required) |yes |`grammar` regexes
+|0x0C DBPointer |string and 12 bytes |yes |yes |yes |`grammar` DBPointers
+|0x0F code with scope |int32 total equals 4 + string + scope; scope validated as a document |yes |yes |yes |`grammar` code with scope
+|unknown type bytes |errors; they cannot be skipped |yes |- |yes |`grammar` unknown types
+|single document |trailing bytes are `trailing_data` |yes |- |yes |`grammar`, `cursor`
+|limits |depth, sizes and element counts, separate from format rules |yes |yes |- |`grammar` limits, `encoder`, `serializer`
+|===
+
+The mission fixture `{"a": int32(42)}` is `0c 00 00 00 10 61 00 2a 00 00 00
+00`; its malformed lengths -1, 4 and 13 fail with `negative_length`,
+`document_too_short` and `document_overrun`, all at offset 0 (test
+`grammar`).
+
+[#bson-decisions]
+=== Decisions and deviations
+
+* Array keys are strict by default (`invalid_array_key`), as the
+  specification requires; `array_key_policy::accept` reads the corpus's
+  "degenerate" arrays, and writers always generate canonical keys.
+* Regex options are preserved in any order by default, as the corpus asks
+  of decoders; `regex_option_policy::sorted` requires strictly ascending
+  bytes. The encoder refuses unsorted or repeated options instead of
+  reordering them.
+* Names and regex strings are validated as strict UTF-8, like every text.
+* Binary subtype 0x02 is delivered as its inner payload; subtypes 0x0A to
+  0x7F are kept as opaque bytes.
+* Deprecated types (undefined, DBPointer, symbol, code with scope) are read,
+  preserved and written.
+* `max_depth` defaults to 128; every other limit defaults to the format's
+  maximum. MongoDB's 16 MiB is the opt-in `mongodb_max_document_size`.
+* The binary API keeps all 16 Decimal128 bytes. See
+  <<bson-decimal-text,exact decimal values>> for the text representation.
+* Typed mapping: unsigned integers are written as int64, `float` is
+  excluded, only binary subtype 0x00 maps to bytes, and a BSON root is
+  always a document. Dynamic maps follow their iteration order unless
+  `map_order::bytewise` is selected; record fields are never sorted.
+* `codecs::decode_into` reports malformed input as malformed even when the
+  destination refused an earlier value; a parser fed in fragments cannot
+  look ahead and stops at the first refusal.
+
+[#bson-interoperability]
+=== Interoperability
+
+The readers accept every canonical and converted encoding of the MongoDB
+BSON corpus at commit `49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d`, and its
+four degenerate encodings: three arrays with non-canonical keys, read with
+the lenient array-key policy, and one regex with unsorted options, which the
+default policy preserves and `regex_option_policy::sorted` refuses. They
+reject each of its 75 decode errors identically from all three readers.
+Canonical encodings re-encode bit for bit. The degenerate arrays re-encode
+canonically because writers generate array keys. The test sorts the
+degenerate binary regex options before calling the strict encoder.
+
+The <<bson-extended-json,optional text adapter>> is checked against all
+731 canonical, 325 degenerate, 27 relaxed and 11 converted text cases.
+The test compares BSON bytes wherever the text preserves them. It checks
+the canonical value for lossy decimal and double cases and permits int32
+for relaxed int64 values that fit. All 180 text errors are exercised,
+131 by the Decimal128 parser and 49 by the Extended JSON adapter.
+
+The corpus is licensed CC BY-NC-SA 3.0 US, not under the Boost Software
+License. By the owner's decision of 19 December 2026 its 31 JSON files are
+committed unchanged in `test/bson/external/bson-corpus`, beside its licence and
+a README that records its source, commit, files and adaptation (none). The
+test `bson_corpus` reads that directory by default. A first
+argument or the environment variable `WEBCPP_DATA_FORMATS_BSON_CORPUS` names another.
+A browser build must embed all 31 JSON files at the path the test opens.
+WASI needs the directory preopened. Every other fixture of the test suite
+is written from the specification.
+
+Through the generic events, BSON copies exactly into another Wire format
+that represents the values, and refuses those it cannot represent. Values
+from another format arrive in BSON when BSON represents them: integers in
+the int64 range (int32 when they fit), 64-bit floats, text, bytes,
+extensions with a code from 1 to 255 as binary subtypes.

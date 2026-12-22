@@ -1,0 +1,109 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#csv-mapping]
+== Typed tables
+
+[#csv-shapes]
+=== Shapes
+
+A value maps to a CSV table when it has one of three shapes
+(`csv::table_source`, and `csv::table_destination` for the readers):
+
+[cols="2,3,3",options="header"]
+|===
+|Shape |Example |Table
+|A flat described record |`file_entry` |exactly one data record
+|A sequence of flat records |`std::vector<file_entry>`, a Boost.Container vector, a Boost.MultiIndex container |one data record per element
+|A sequence of sequences of leaves |`std::vector<std::vector<std::string>>` |one record per element, the header row included
+|===
+
+A flat record has only leaf members. With a header (the default
+`table_dialect`), the column names are the resolved member names in
+declaration order: `csv::adapters::field_name` wins, then
+`wire::field_name`, then the identifier. On input the header is matched to
+the members by exact bytes, in any column order, and checked before the
+first data record: a column no member names is `unknown_field`, or skipped
+with `read_options::unknown_columns = wire::unknown_keys::ignore`; two
+columns of one member are `duplicate_key`; a member without a column is
+always `missing_field`. Without a header (`header_row::absent`, an explicit
+choice), field i maps to the i-th member. A row table receives every
+record, the header included, because columns are never keys.
+
+A record without members, nested records, sequences or maps inside a row,
+`std::vector<std::byte>` (CSV has no binary), `std::optional` (CSV has no
+null) and dynamic maps have no table shape: the overloads are not viable,
+which the negative compile tests check.
+
+[#csv-leaves]
+=== Leaves
+
+[cols="2,4,3",options="header"]
+|===
+|Type |Text |Failures
+|`std::string` |the unescaped value, UTF-8 under the default dialect |`invalid_utf8`, `control_character`
+|integers up to 64 bits (not `bool`, not character types) |optional `-` then decimal digits, leading zeros allowed, no `+`, no space, no locale (Boost.Charconv) |`type_mismatch`; `integer_overflow` for a valid integer out of range, a negative value for an unsigned type included
+|`double`, `float` |Boost.Charconv's general format, correctly rounded on input, the shortest round-trip text on output; `inf`, `-inf`, `nan`, `-nan` |`type_mismatch`; `unsupported_value` for a magnitude the type cannot hold or a NaN with a payload
+|`bool` |only the two spellings of `bool_text`, compared as exact bytes |`unsupported_value` without spellings (the default), `type_mismatch` for another text, `invalid_argument` for an invalid pair
+|===
+
+An empty field is text: an empty string, or `type_mismatch` for any other
+leaf. Quotes never change a value: `"42"` is 42.
+
+[#csv-operations]
+=== Operations
+
+`codecs::decode_into(fmt, input, out)` reads a complete table directly
+into a destination. For records, the parser drives `wire::typed_reader`.
+For row tables it uses Wire's destination rules directly. Neither path
+builds an index. A sequence receives each complete record, so a failure
+can leave a prefix. A one-record destination requires exactly one data
+record. A different count gives `record_count_mismatch`. Even a late
+failure can leave the destination partly updated.
+
+Use `parser_for<T>` to consume chunks. It takes the parsing options and
+mapping options and reports `invalid_argument` if they disagree about the
+header. Its `location()` places a field conversion error at the raw field.
+Use `adapters::project(document, out, ec, options)` to read an index or
+project one record. For output, `codecs::encode`, `serializer` and
+`adapters::write` accept the same shapes.
+
+The shared manifest nests a sequence and a map, so it has no table shape;
+its files are a table and its tags become one through records the
+application chooses:
+
+[source,cpp]
+----
+include::{examples}/csv/manifest.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/manifest.expected[]
+----
+
+[#csv-codecs]
+=== WebCPP Codecs
+
+`webcpp/data_formats/csv/codecs.hpp`, with the `/webcpp/data_formats//csv_codecs` target,
+specializes `codecs::value_codec` for `csv::format`, whose `read` and
+`write` members select decoding and encoding options.
+`encoded_size` counts the exact number of characters with a counting
+sink. `encode` writes into the span Codecs prepared. `decode<T>` reads a
+complete table into a fresh value. A budget refusal saturates the size
+and gives `codecs::error::input_too_long` even with an empty output span.
+A short span for a valid size gives `codecs::error::output_too_small`.
+Neither refusal writes to the span.
+
+[source,cpp]
+----
+include::{examples}/csv/codecs.cpp[tag=program,indent=0]
+----
+
+[listing]
+----
+include::{examples}/csv/codecs.expected[]
+----

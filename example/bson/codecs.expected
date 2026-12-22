@@ -1,0 +1,3 @@
+36 bytes: 24 00 00 00 02 6e 61 6d 65 00 05 00 00 00 64 65 6d 6f 00 12 6c 65 6e 67 74 68 00 2a 00 00 00 00 00 00 00 00
+name demo, length 42
+with a trailing byte: trailing_data

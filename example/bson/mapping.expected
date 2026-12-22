@@ -1,0 +1,11 @@
+serialized: 134 bytes, ok
+decode_into: ok, equal 1
+  a.bin: 1024 bytes
+  b.bin: 7 bytes
+  tag env=dev
+  tag team=qa
+first entry: ok a.bin
+as a map of integers: type_mismatch
+the root as a sequence: type_mismatch
+the root as a file entry: unknown_field
+ignoring unknown keys: missing_field

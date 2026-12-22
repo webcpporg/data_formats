@@ -1,0 +1,17 @@
+begin
+array of 5
+str of 13 bytes
+  part "st" (2 so far)
+  part "ream" (6 so far)
+  part "ed t" (10 so far)
+  last "ext" (13 in all)
+int -1
+bool 1
+bin 6 bytes
+ext 7 with 6 bytes
+array end
+end
+root used 34 of 35 bytes
+begin
+nil
+end

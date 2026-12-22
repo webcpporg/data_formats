@@ -1,0 +1,44 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+# These explicit targets only build the programs. Run them separately on
+# an idle host. Keep the allocation hooks out of every timing executable.
+project : requirements <variant>release <optimization>speed <define>NDEBUG ;
+import webcpp ;
+webcpp.targets native wasip2 emscripten ;
+
+local formats = bencode bson cbor csv message_pack ubjson ;
+local programs ;
+local probes ;
+local handler = <exception-handling>off:<source>/webcpp//throw_exception ;
+local instruments ;
+for local name in $(formats)
+{
+    local requirements = <library>/webcpp/data_formats//$(name)_codecs ;
+    if $(name) = cbor
+    {
+        requirements += <library>/webcpp/data_formats//cbor_wire ;
+    }
+    obj $(name)_timing : $(name)/native.cpp : $(requirements) ;
+    obj $(name)_instrumented : $(name)/native.cpp : $(requirements) <define>COUNT_HEAP ;
+    exe $(name)_bench : $(name)_timing : $(requirements) $(handler) ;
+    exe $(name)_heap : $(name)_instrumented bencode/heap.cpp : $(requirements) $(handler) ;
+    explicit $(name)_timing $(name)_instrumented $(name)_bench $(name)_heap ;
+    programs += $(name)_bench ;
+    instruments += $(name)_heap ;
+
+    # Keep the release application size probe independent of the harness.
+    obj $(name)_app : size.cpp : $(requirements) <define>WEBCPP_BENCH_$(name) ;
+    exe $(name)_size : $(name)_app
+      : $(requirements) $(handler) <toolset>emscripten:<linkflags>-O3 ;
+    explicit $(name)_app $(name)_size ;
+    probes += $(name)_size ;
+}
+alias programs : $(programs) ;
+alias instruments : $(instruments) ;
+alias all : programs instruments ;
+alias sizes : $(probes) ;
+explicit programs instruments all sizes ;

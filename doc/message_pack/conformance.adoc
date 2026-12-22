@@ -1,0 +1,75 @@
+// Copyright (c) 2026 WebCpp.org
+//
+// Distributed under the Boost Software License, Version 1.0. (See
+// accompanying file LICENSE_1_0.txt or copy at
+// https://www.boost.org/LICENSE_1_0.txt)
+
+[#message_pack-conformance]
+== Specification status
+
+The specification is
+https://github.com/msgpack/msgpack/blob/8aa09e2a6a9180a49fc62ecfefe149f063cc5e4b/spec.md[msgpack/msgpack
+spec.md at commit 8aa09e2]. The table gives, per construct, what the
+recognizer accepts, what the cursor and views expose, what the encoder
+writes, the tests that check it, and where the expected bytes come from.
+Every vector was written from the specification; vectors marked msgpack-c or
+jsoncons were also compared with the fixtures of msgpack-c (`cpp_master`
+3863319, `test/cases.mpac`) and the timestamp tests of jsoncons (v1.10.0) by
+reading them. Neither library is built or executed by the tests.
+
+[cols="2,2,2,2,2,2,2",options="header"]
+|===
+|Section |Construct |Recognizer |Cursor and views |Encoder |Tests |Oracle
+|Type system |Integer -(2^63^) to 2^64^-1; lengths and counts up to 2^32^-1 |All formats; counts checked in 64 bits |Sign and 64 bits; exact range checks |Every value; `length_overflow` above 2^32^-1 |normative `integers`, `budgets`; encoder `integers`, `sized_families` |spec
+|Formats: nil, bool |`c0`, `c2`, `c3` |yes |`as_bool` |`nil`, `boolean` |normative `marker_map` |spec
+|Formats: int |positive and negative fixint, uint 8-64, int 8-64 |every width, signed formats holding non-negative values included |`format()` tells the width |smallest, non-negative values in the uint family; any width on request |normative `integers`; encoder `integers` |spec, msgpack-c
+|Formats: float |float 32, float 64 |raw bits |`as_float_bits`, exact `as_double`, exact `as_float` |`float32`, `float64`, smallest exact width with `floating` |normative `floats`; encoder `floats`; mapping `float_widths` |spec, msgpack-c
+|Formats: str |fixstr, str 8, 16, 32 |every width; bytes never scanned |raw bytes; `as_utf8` checks |smallest; no str 8 in compatibility mode; optional UTF-8 check |normative `strings`, `utf8`; encoder `compatibility_and_utf8` |spec, msgpack-c
+|Formats: bin |bin 8, 16, 32 |every width |`as_bin` |smallest; refused in compatibility mode |normative `strings`; encoder `sized_families` |spec
+|Formats: array |fixarray, array 16, 32 |count checked against budgets and remaining bytes |ranges, `at`, `descendants` |declared count enforced |normative `containers`; views `navigation`; encoder `containers`, `misuse` |spec, msgpack-c
+|Formats: map |fixmap, map 16, 32 |pair count, 2N members in 64 bits; keys of any type |pairs in wire order, repeated keys kept |declared pairs enforced |normative `containers`, `map_keys`; encoder `containers` |spec, msgpack-c
+|Formats: ext |fixext 1-16, ext 8, 16, 32 |signed type, opaque data |`as_ext` |smallest; any width on request |normative `extensions`; encoder `sized_families` |spec
+|Never used |`c1` |`reserved_marker` at its offset |n/a |never written |normative `marker_map`, `malformed` |spec
+|Extension types: timestamp |type -1, 32, 64 and 96-bit layouts, nanoseconds below 10^9^ |validated by default (`invalid_timestamp`), opaque on request |`as_timestamp` |`timestamp` picks the smallest layout |normative `timestamps`; timestamp `layouts`, `time_points`; encoder `timestamps` |spec, jsoncons
+|Serialization: smallest format |A serializer should pick the format with the fewest bytes (the only SHOULD of the specification) |n/a |n/a |default; the deterministic profile requires it |encoder `integers`, `sized_families`, `deterministic` |spec
+|Upgrade: compatibility mode |no str 8 and no bin |n/a |n/a |`encode_options::compatibility` |encoder `compatibility_and_utf8` |spec
+|Profile |sorted map keys, future discussion only |n/a |n/a |`encoding_profile::deterministic`, a library policy |encoder `deterministic`; mapping `deterministic_profile`; property `deterministic` |library policy
+|Robustness (not in the specification) |truncation, budgets, depth, trailing bytes |`incomplete` versus malformed, budgets before allocation |same errors and offsets on every path |budgets on depth and output |streaming `every_split`, `every_truncation`; differential; fuzz smoke |spec
+|===
+
+[#message_pack-decisions]
+=== Decisions where the specification is silent
+
+[cols="1,3",options="header"]
+|===
+|Question |Decision
+|Non-minimal input |Accepted everywhere, as the deserialization table implies; `format()` reports the width.
+|Duplicate map keys |Native events and views keep every pair. A typed record reports `duplicate_key`; a unique map destination reports `sink_rejected`; the deterministic profile refuses equal encoded keys.
+|str bytes that are not UTF-8 |Raw in native events and views, as the specification asks deserializers to allow. Checked in the typed `std::string` mapping by default, with the opaque opt-in.
+|Map key types |Any value in native events, views and the encoder. The typed mapping admits `std::string` and integer keys.
+|Float width and NaN |A float keeps its width and raw bits. `floating(double)` narrows only when nothing is lost, a NaN only when its payload fits.
+|Extension types |Opaque with a signed type, byte for byte; only -1 is interpreted.
+|Invalid timestamps |`invalid_timestamp` by default; `timestamp_policy::opaque` keeps them as data.
+|Negative timestamps |`seconds` is the floor of the instant and `nanoseconds` is added, as the stated 96-bit range requires.
+|Trailing bytes |`parse_view`, `codecs::decode_into` and single framing refuse them with `trailing_data`; the push parser stops at the end of a root and leaves the suffix; sequence framing reads concatenated roots.
+|Limits |Depth, input, payload, item, array and map budgets per root, checked from heads before allocating.
+|Compatibility mode |Provided as an encoder option.
+|Equal-size integer formats |Non-negative values use the uint family, as msgpack-c and jsoncons do, so the encoding depends on the value only.
+|Encoder UTF-8 check |Optional for the native encoder; always on for typed `std::string` under the default policy.
+|===
+
+[#message_pack-interop]
+=== Interoperability
+
+The encoder writes only formats of the specification, never `c1`, so any
+conforming decoder reads its output. The specification's
+pseudo-code contains two defects that the library does not reproduce: the
+timestamp encoder's test `data64 & 0xffffffff00000000L == 0` lacks parentheses
+and would never pick the 32-bit layout, and the decoder's `switch` has no
+`break`. Two behaviours of jsoncons v1.10.0, found by reading its sources and
+not by running it, differ from this library: it subtracts the nanoseconds of
+a negative 96-bit timestamp instead of adding them, so `c7 0c ff 1d cd 65 00 ff ff ff ff ff ff ff
+ff`, -0.5 s here, reads there as -1.5 s; and it converts non-str map keys to
+strings. msgpack-c accepts invalid timestamps as plain extensions until they
+are converted. Data written before 2013 may store binary in str; read it with
+`text_policy::opaque`.

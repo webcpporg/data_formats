@@ -1,0 +1,47 @@
+# Copyright (c) 2026 WebCpp.org
+#
+# Distributed under the Boost Software License, Version 1.0. (See
+# accompanying file LICENSE_1_0.txt or copy at
+# https://www.boost.org/LICENSE_1_0.txt)
+
+import webcpp ;
+
+project : requirements <library>/webcpp/data_formats//bencode <library>/webcpp/data_formats//bencode_codecs ;
+webcpp.targets native emscripten wasip2 wasip3 ;
+
+webcpp.compile bencode_config : config.cpp ;
+webcpp.compile bencode_config_no_exceptions : config.cpp : <exception-handling>off ;
+webcpp.compile bencode_config_all_off : config.cpp : <define>WEBCPP_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_BENCODE_ALL_OFF ;
+webcpp.compile bencode_config_developer_defined : config.cpp : <define>WEBCPP_DATA_FORMATS_BENCODE_NO_EXCEPTIONS <define>WEBCPP_TEST_DATA_FORMATS_BENCODE_DEVELOPER_DEFINED ;
+webcpp.compile bencode_ranges : ranges.cpp ;
+webcpp.compile bencode_baseline : baseline.cpp ;
+webcpp.compile-fail bencode_negative_index_offset : negative/index_offset.cpp ;
+webcpp.compile-fail bencode_negative_views_owner : negative/views_owner.cpp ;
+webcpp.compile-fail bencode_negative_views_temporary : negative/views_temporary.cpp ;
+webcpp.compile-fail bencode_negative_numeric_bool : negative/numeric_bool.cpp ;
+webcpp.compile-fail bencode_negative_mutable_key : negative/mutable_key.cpp ;
+webcpp.compile-fail bencode_negative_cursor_temporary : negative/cursor_temporary.cpp ;
+webcpp.run bencode_numeric : numeric.cpp ;
+webcpp.run bencode_allocation : allocation.cpp : : native ;
+webcpp.run bencode_pmr : pmr.cpp ;
+webcpp.run bencode_borrowing : borrowing.cpp ;
+webcpp.run bencode_contracts : contracts.cpp ;
+webcpp.run bencode_profile : profile.cpp ;
+webcpp.run bencode_differential : differential.cpp ;
+webcpp.run bencode_preserve : preserve.cpp ;
+webcpp.run bencode_codecs : codecs.cpp ;
+webcpp.run bencode_contract : contract.cpp ;
+webcpp.run bencode_interop : interop.cpp ;
+webcpp.run bencode_fuzz_smoke : fuzz_smoke.cpp fuzz.cpp ;
+webcpp.run bencode_fuzz_forward_smoke : fuzz_forward_smoke.cpp fuzz_forward.cpp ;
+webcpp.run bencode_all : all.cpp ;
+webcpp.run bencode_events : events.cpp ;
+webcpp.run bencode_views : views.cpp ;
+webcpp.run bencode_adapters : adapters.cpp ;
+webcpp.run bencode_mapping : mapping.cpp ;
+webcpp.run bencode_output : output.cpp ;
+webcpp.run bencode_cursor : cursor.cpp ;
+webcpp.run bencode_wire_events : wire_events.cpp ;
+webcpp.run bencode_wire_mapping : wire_mapping.cpp ;
+webcpp.run bencode_names : names.cpp ;
+webcpp.run bencode_odr_units : odr/main.cpp odr/first.cpp odr/second.cpp ;
