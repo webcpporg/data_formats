@@ -9,7 +9,7 @@
 
 These figures describe the earlier standalone implementation. Operation
 names in the archived data identify the paths measured at that revision.
-The unified library needs a new run before comparing its performance.
+See <<data_formats-comparison>> for a sample from the unified library.
 
 `bench/message_pack/native.cpp` times every input and output path on three deterministic
 corpora and checks every result first; `bench/message_pack/README.md` gives the exact

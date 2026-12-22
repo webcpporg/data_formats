@@ -164,6 +164,44 @@ For GCC use Linux. Homebrew GCC on macOS can place a constant Boost.System
 error category containing mutable state in read-only storage. Access to
 that state can crash even in a program using Boost.System alone.
 
+[#data_formats-comparison]
+=== Compare typed conversions
+
+In this sample, jsoncons 1.10.0 took less time for the four binary
+formats in the table. WebCPP took less time for CSV and requested
+fewer peak bytes in all ten cases. For decoding, the memory difference
+was only 54 to 160 bytes.
+
+Both libraries produced fresh results from the same 1,024 file records.
+The binary formats also included 16 tags. CSV used a header and CRLF
+line endings. Bencode had no equivalent comparison.
+
+[cols="2,1,>2,>2,>2,>2",options="header"]
+|===
+|Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
+|CBOR |Encode |1,147.3 |58.4 |36,155 |86,112
+|CBOR |Decode |431.0 |90.8 |49,152 |49,312
+|MessagePack |Encode |280.3 |92.2 |36,525 |98,400
+|MessagePack |Decode |144.1 |100.5 |49,152 |49,280
+|BSON |Encode |393.8 |199.2 |63,025 |163,968
+|BSON |Decode |194.0 |148.4 |49,152 |49,312
+|UBJSON |Encode |282.7 |110.8 |43,749 |98,400
+|UBJSON |Decode |186.3 |101.8 |49,152 |49,280
+|CSV |Encode |211.9 |261.8 |29,042 |205,296
+|CSV |Decode |161.6 |279.8 |49,210 |49,264
+|===
+
+A separate MessagePack comparison used msgpack-c. Encoding took
+278.0 µs with WebCPP and 18.3 µs with msgpack-c. Decoding took
+142.6 µs and 102.1 µs respectively. Their allocation counters
+measure different resources, so these times have no paired memory result.
+
+These medians cover five rounds on a shared Apple silicon Mac with
+Apple Clang 21 and exceptions enabled (WebCPP revision 25, 2026-12-22).
+Time covers one complete operation. Separate runs counted peak live
+bytes requested through global `operator new`. Process memory and
+allocator overhead are outside this count.
+
 [#data_formats-recipes]
 == Practical examples
 

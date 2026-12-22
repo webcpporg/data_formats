@@ -9,7 +9,7 @@
 
 These figures describe the earlier standalone implementation. Operation
 names in the archived data identify the paths measured at that revision.
-The unified library needs a new run before comparing its performance.
+See <<data_formats-comparison>> for a sample from the unified library.
 
 The native benchmark in `bench/bson/` measures every reader and writer over three
 deterministic inputs in release mode (`-O3 -DNDEBUG`): a 36-byte file entry,

@@ -9,7 +9,7 @@
 
 These figures describe the earlier standalone implementation. Operation
 names in the archived data identify the paths measured at that revision.
-The unified library needs a new run before comparing its performance.
+See <<data_formats-comparison>> for a sample from the unified library.
 
 `bench/csv/native.cpp` times every path over two deterministic tables of 20,000
 described records (splitmix64, seed `0x6373762D62656E63`): `plain`, which
