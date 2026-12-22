@@ -18,7 +18,7 @@
 * Added MongoDB Extended JSON input and Decimal128 text conversion for BSON and rejected nonzero real numbers that rounded to zero.
 * Added six examples and tested recognizer state, ownership, numbers, fragmentation and unchanged buffers on output refusal across all formats.
 * Fixed deferred output in CBOR, MessagePack, UBJSON and CSV, protected bounded MessagePack and UBJSON writes and rejected malformed BSON scopes before writing.
-* Improved benchmark checks for destination reuse, serializer buffers, index contents, complete traversals and encoded bytes.
+* Improved checks for destination reuse, serializer buffers, index contents, complete traversals and encoded bytes, and fixed CBOR index reuse timing and reporting.
 * Fixed CSV header storage construction when a checked MSVC iterator allocation failed after a successful probe.
 * Changed CBOR parsing and cursors to share a state machine, construct only open frames and validate contiguous ASCII runs in blocks.
 * Fixed CBOR frame moves and visitor error offsets, rejected temporary cursor buffers on reset and preserved destinations on oversized input.

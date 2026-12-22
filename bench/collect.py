@@ -87,6 +87,8 @@ def inventory(root):
     for key, row in rows(root / "checks.csv", "case operation bytes iterations"):
         size, count = int(row["bytes"]), int(row["iterations"])
         require(key not in expected and size > 0 and count > 0, f"Invalid workload {key}")
+        if key[1] == "index_reuse":
+            require(count == 16_384, f"Unexpected index_reuse batch for {key[0]}")
         expected[key] = size, count
     require(expected, "Empty workload")
     return expected
@@ -135,8 +137,10 @@ def summarize(root, rounds):
             median = statistics.median(medians)
             mad = statistics.median(abs(v - median) for v in medians)
             p95 = values[math.ceil(len(values) * 0.95) - 1]
+            # A prepared index scan reads the entries without traversing the encoded document.
+            rate = "" if key[1] == "index_reuse" else size * 1e9 / median / (1024 * 1024)
             writer.writerow((*key, size, rounds, median, mad, min(medians), max(medians), p95,
-                             size * 1e9 / median / (1024 * 1024), *heaps[key]))
+                             rate, *heaps[key]))
 
 
 def run(program, mode, path):

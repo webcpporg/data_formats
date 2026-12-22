@@ -270,7 +270,9 @@ void run(std::string_view name, T const& value, std::size_t repeat) {
     });
     auto const index = root->indexed(workspace);
     require(index.has_value(), "index");
-    group.measure("index_reuse", [&](bool verify) {
+    // Each prepared map has two entries. Three scans can finish within a single clock tick.
+    sample::workload const reuse{.name = name, .bytes = input.size(), .iterations = 16'384};
+    reuse.measure("index_reuse", [&](bool verify) {
         std::size_t bytes = 0;
         for (auto const& entry : *index) {
             bytes += entry.key.encoded_bytes().size() + entry.value.encoded_bytes().size();

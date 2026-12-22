@@ -21,8 +21,11 @@ manifest and must reproduce the Codecs bytes in the general profile.
 
 `view_lazy` obtains a borrowed root. `view_index_fixed` checks the root map
 and fills caller storage sized before the operation. `index_reuse` scans
-those entries without rebuilding the index. `project_only` starts with the
-lazy document and materializes a fresh typed value. These operations have
+those entries without rebuilding the index. All three root maps have two
+entries. Each batch runs 16,384 scans so even short scans advance the
+timer reliably. Report time per scan. The input size identifies the fixture
+and the throughput column stays empty. `project_only` starts with the lazy
+document and materializes a fresh typed value. These operations have
 different validation and traversal costs.
 
 No timing, memory or binary size results have been recorded for this driver.
