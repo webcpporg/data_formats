@@ -12,6 +12,12 @@
 === Unreleased
 
 // tag::unreleased[]
+// end::unreleased[]
+
+[#data_formats-changelog-0-1-0]
+=== webcpp 0.1.0
+
+// tag::0.1.0[]
 * Added Bencode, CBOR, MessagePack, BSON, UBJSON and CSV with separate headers and targets, incremental parsing, cursors, borrowed views, validating encoders and pull serialization.
 * Added CBOR verification and fuzz commands with Boost.Charconv support for JSON bridges and browser checks in Node, Chromium and Firefox.
 * Added Wire bindings for described records and optional Codecs adapters for complete value conversions.
@@ -22,4 +28,4 @@
 * Fixed CSV header storage construction when a checked MSVC iterator allocation failed after a successful probe.
 * Changed CBOR parsing and cursors to share a state machine, construct only open frames and validate contiguous ASCII runs in blocks.
 * Fixed CBOR frame moves and visitor error offsets, rejected temporary cursor buffers on reset and preserved destinations on oversized input.
-// end::unreleased[]
+// end::0.1.0[]
