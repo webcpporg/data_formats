@@ -183,6 +183,41 @@ void reuse_preserves_prefix() {
     BOOST_TEST(std::ranges::equal(buffer, hex(wire_test::manifest_deterministic)));
 }
 
+template <class T>
+void check_policies(T const& value) {
+    std::array<std::uint8_t, 256> keys{};
+    for (auto const& format : {cbor::format(), deterministic(keys)}) {
+        auto const exact = codecs::encode(format, value, codecs::tokens::exact);
+        auto const grown = codecs::encode(format, value, codecs::tokens::dynamic);
+        auto const hint = codecs::encode(format, value, codecs::tokens::reserve(1));
+        auto const roomy = codecs::encode(format, value, codecs::tokens::reserve(512));
+        if (BOOST_TEST(exact && grown && hint && roomy)) {
+            BOOST_TEST(*exact == *grown);
+            BOOST_TEST(*exact == *hint);
+            BOOST_TEST(*exact == *roomy);
+            BOOST_TEST_GE(roomy->capacity(), 512U);
+        }
+    }
+}
+
+void owning_strategies_agree() {
+    check_policies(wire_test::sample_manifest());
+    check_policies(std::vector<std::byte>(257, std::byte{0xff}));
+    check_policies(std::vector<std::int64_t>{-25, -24, 0, 23, 24, 255, 256, 65535, 65536,
+                                             (std::numeric_limits<std::int64_t>::min)(),
+                                             (std::numeric_limits<std::int64_t>::max)()});
+    check_policies(std::vector<double>{1.5, -0.0, 1e300});
+    check_policies(std::map<std::string, bool>{{"b", true}, {"aa", false}});
+    check_policies(std::string{});
+    std::optional<cbor::diagnostic> issue;
+    auto const format = cbor::adapters::with_diagnostics(cbor::format(), issue);
+    auto const failed = codecs::encode(format, std::string("\xe2\x82"), codecs::tokens::dynamic);
+    BOOST_TEST(!failed && failed.error() == cbor::errc::invalid_utf8);
+    BOOST_TEST(issue && issue->stage == cbor::error_stage::text);
+    auto const success = codecs::encode(format, std::string("ok"), codecs::tokens::reserve(8));
+    BOOST_TEST(success && !issue);
+}
+
 void round_trips() {
     auto const value = wire_test::sample_manifest();
     std::array<std::uint8_t, 256> keys{};
@@ -468,6 +503,7 @@ int main() {
     checked_and_direct_writes_preserve_refusals();
     direct_writes_match_incremental_failures();
     reuse_preserves_prefix();
+    owning_strategies_agree();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();

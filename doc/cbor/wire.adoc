@@ -49,6 +49,14 @@ an allocator throws. Capacity and addresses may change. A size limit
 returns `codecs::error::input_too_long`, just as in the default operation.
 The exact-size tokens and checked span retain their existing preflight.
 
+For a fresh result, `codecs::tokens::exact` selects the default preflight.
+For a Wire byte codec with ordinary input, `codecs::tokens::dynamic`
+writes once to a growing vector and `codecs::tokens::reserve(n)` starts
+it with room for at least `n` bytes. This hint is independent of the
+encoding limit. All three use the same profile, validation and byte order.
+A growing result can retain unused capacity. The one-pass policies do not
+apply to secret conversions or replace a user-defined value codec.
+
 The decoder knows the complete input size. Invalid read settings take precedence.
 If the span exceeds `reading.max_input_bytes`, both decoders report `size_limit`
 at offset zero before reading a field. The direct call leaves the destination
