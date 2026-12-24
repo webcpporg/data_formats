@@ -40,6 +40,15 @@ Default encoding counts the exact size with the format's profile and key workspa
 then writes into the preflighted output. Decoding checks a single root
 without building an index and rejects trailing bytes.
 
+For an ordinary Wire source, `codecs::tokens::reuse(buffer)` appends one
+root directly to a caller's byte vector, using its allocator. Clear the
+vector before encoding to replace the previous message. No sizing pass
+is required. Keep the source and key workspace disjoint from the vector.
+A failed operation restores the original bytes and length, including when
+an allocator throws. Capacity and addresses may change. A size limit
+returns `codecs::error::input_too_long`, just as in the default operation.
+The exact-size tokens and checked span retain their existing preflight.
+
 The decoder knows the complete input size. Invalid read settings take precedence.
 If the span exceeds `reading.max_input_bytes`, both decoders report `size_limit`
 at offset zero before reading a field. The direct call leaves the destination

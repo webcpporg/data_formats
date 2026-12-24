@@ -23,6 +23,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 namespace webcpp::data_formats::cbor::adapters::detail {
 
@@ -63,6 +64,26 @@ inline bool extra_validation(validation_options const& checks) noexcept {
     return checks.known_tags || checks.unique_keys != key_equivalence::none ||
            (checks.profile && *checks.profile != encoding_profile::general);
 }
+
+/** Append to caller storage, including a stateful allocator, without retaining pointers. */
+template <class Traits, class Allocator>
+struct vector_sink {
+    /** The operation owns rollback of any tail written before an error. */
+    std::vector<std::uint8_t, Allocator>& target;
+
+    /** Accept one complete header or payload. */
+    basic_result<void, Traits> write(bytes_view bytes) const {
+        if (bytes.size() > target.max_size() - target.size()) {
+            return cbor::detail::failure<Traits>(errc::size_limit, error_stage::resource);
+        }
+        if (bytes.size() == 1) {
+            target.push_back(bytes.front());
+        } else if (!bytes.empty()) {
+            target.insert(target.end(), bytes.begin(), bytes.end());
+        }
+        return {};
+    }
+};
 
 /** Count and check one complete root without publishing diagnostics. */
 template <class Format, class T>
@@ -162,6 +183,38 @@ struct value_codec<Format, T> {
             format.key_workspace());
         auto const written = data_formats::cbor::adapters::write(encoder, value);
         if (!written) {
+            format.report(written.error());
+            return written.error().code;
+        }
+        auto const complete = encoder.finish();
+        if (!complete) {
+            format.report(complete.error());
+            return complete.error().code;
+        }
+        return encoder.bytes_written();
+    }
+
+    /** Append a root in one traversal for Codecs' growable destinations.
+        @tparam Allocator The allocator used by the destination vector.
+        @param format Profile, limits, key workspace and collectors.
+        @param value Stable source disjoint from the vector.
+        @param target Vector disjoint from the workspace. Codecs owns rollback.
+        @return Number of appended bytes, or the conversion error.
+    */
+    template <class Allocator>
+    static result<std::size_t> encode_append(Format const& format, T const& value,
+                                             std::vector<std::uint8_t, Allocator>& target) {
+        namespace cbor = data_formats::cbor;
+        using traits = Format::traits_type;
+        using sink = cbor::adapters::detail::vector_sink<traits, Allocator>;
+        cbor::basic_encoder<sink, traits> encoder(sink{target}, format.encode_settings(),
+                                                  format.key_workspace());
+        auto const written = cbor::adapters::write(encoder, value);
+        if (!written) {
+            // The exact path maps the sizing sentinel before publishing an error.
+            if (written.error().code == cbor::make_error_code(cbor::errc::size_limit)) {
+                return error::input_too_long;
+            }
             format.report(written.error());
             return written.error().code;
         }

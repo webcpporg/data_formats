@@ -144,6 +144,45 @@ void direct_writes_match_incremental_failures() {
     }
 }
 
+void reuse_preserves_prefix() {
+    auto value = wire_test::sample_manifest();
+    std::array<std::uint8_t, 256> keys{};
+    std::pmr::monotonic_buffer_resource resource;
+    std::pmr::vector<std::uint8_t> buffer(&resource);
+    buffer.reserve(256);
+    buffer.push_back(42);
+    auto const* const start = buffer.data();
+    std::optional<cbor::diagnostic> issue;
+    auto const format = cbor::adapters::with_diagnostics(deterministic(keys), issue);
+    auto const appended = codecs::encode(format, value, codecs::tokens::reuse(buffer));
+    if (!BOOST_TEST(appended.has_value())) {
+        return;
+    }
+    BOOST_TEST(buffer.data() == start);
+    BOOST_TEST(std::ranges::equal(cbor::bytes_view(buffer).subspan(1),
+                                  hex(wire_test::manifest_deterministic)));
+    BOOST_TEST_EQ(buffer.front(), 42U);
+    auto const before = buffer;
+    value.files.back().name = "\xff";
+    auto const failed = codecs::encode(format, value, codecs::tokens::reuse(buffer));
+    BOOST_TEST(!failed && failed.error() == cbor::errc::invalid_utf8);
+    BOOST_TEST(buffer == before);
+    BOOST_TEST(issue && issue->path_size == 3 && issue->path[1].index == 1);
+
+    cbor::format limited;
+    limited.encoding.max_output_bytes = 2;
+    auto const small = cbor::adapters::with_diagnostics(limited, issue);
+    auto const refused = codecs::encode(small, value, codecs::tokens::reuse(buffer));
+    BOOST_TEST(!refused && refused.error() == codecs::error::input_too_long);
+    BOOST_TEST(!issue);
+    BOOST_TEST(buffer == before);
+    buffer.clear();
+    value = wire_test::sample_manifest();
+    auto const retry = codecs::encode(format, value, codecs::tokens::reuse(buffer));
+    BOOST_TEST(retry && !issue && buffer.data() == start);
+    BOOST_TEST(std::ranges::equal(buffer, hex(wire_test::manifest_deterministic)));
+}
+
 void round_trips() {
     auto const value = wire_test::sample_manifest();
     std::array<std::uint8_t, 256> keys{};
@@ -428,6 +467,7 @@ void checked_and_direct_writes_preserve_refusals() {
 int main() {
     checked_and_direct_writes_preserve_refusals();
     direct_writes_match_incremental_failures();
+    reuse_preserves_prefix();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();
