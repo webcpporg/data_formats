@@ -10,6 +10,7 @@
 #include <webcpp/data_formats/cbor/config.hpp>
 
 #include <webcpp/data_formats/cbor/adapters/wire/binding.hpp>
+#include <webcpp/data_formats/cbor/adapters/wire/detail/complete.hpp>
 #include <webcpp/data_formats/cbor/adapters/wire/handler.hpp>
 #include <webcpp/data_formats/cbor/codecs.hpp>
 #include <webcpp/data_formats/cbor/validate.hpp>
@@ -72,7 +73,7 @@ struct vector_sink {
     std::vector<std::uint8_t, Allocator>& target;
 
     /** Accept one complete header or payload. */
-    basic_result<void, Traits> write(bytes_view bytes) const {
+    [[nodiscard]] basic_result<void, Traits> write(bytes_view bytes) const {
         if (bytes.size() > target.max_size() - target.size()) {
             return cbor::detail::failure<Traits>(errc::size_limit, error_stage::resource);
         }
@@ -84,6 +85,26 @@ struct vector_sink {
         return {};
     }
 };
+
+/** Direct writes use a schema-bound encoder for the general profile.
+    Deterministic maps still require the native byte capture and key ordering.
+*/
+template <class Format, class T, class Sink>
+basic_result<std::size_t, typename Format::traits_type> write_root(Format const& format,
+                                                                   T const& value, Sink sink) {
+    using traits = Format::traits_type;
+    if (format.encode_settings().profile == encoding_profile::general) {
+        complete_encoder<traits, Sink> encoder(sink, format.encode_settings());
+        return encoder.encode(value);
+    }
+    basic_encoder<Sink, traits> encoder(std::move(sink), format.encode_settings(),
+                                        format.key_workspace());
+    auto const written = adapters::write(encoder, value);
+    if (!written) {
+        return written.error();
+    }
+    return encoder.finish();
+}
 
 /** Count and check one complete root without publishing diagnostics. */
 template <class Format, class T>
@@ -178,20 +199,13 @@ struct value_codec<Format, T> {
     static result<std::size_t> encode_preflighted(Format const& format, T const& value,
                                                   std::span<std::uint8_t> output_buffer) {
         using traits = Format::traits_type;
-        data_formats::cbor::detail::output_encoder<Format> encoder(
-            data_formats::cbor::basic_span_sink<traits>{output_buffer}, format.encode_settings(),
-            format.key_workspace());
-        auto const written = data_formats::cbor::adapters::write(encoder, value);
+        auto const written = data_formats::cbor::adapters::detail::write_root(
+            format, value, data_formats::cbor::basic_span_sink<traits>{output_buffer});
         if (!written) {
             format.report(written.error());
             return written.error().code;
         }
-        auto const complete = encoder.finish();
-        if (!complete) {
-            format.report(complete.error());
-            return complete.error().code;
-        }
-        return encoder.bytes_written();
+        return *written;
     }
 
     /** Append a root in one traversal for Codecs' growable destinations.
@@ -207,9 +221,7 @@ struct value_codec<Format, T> {
         namespace cbor = data_formats::cbor;
         using traits = Format::traits_type;
         using sink = cbor::adapters::detail::vector_sink<traits, Allocator>;
-        cbor::basic_encoder<sink, traits> encoder(sink{target}, format.encode_settings(),
-                                                  format.key_workspace());
-        auto const written = cbor::adapters::write(encoder, value);
+        auto const written = cbor::adapters::detail::write_root(format, value, sink{target});
         if (!written) {
             // The exact path maps the sizing sentinel before publishing an error.
             if (written.error().code == cbor::make_error_code(cbor::errc::size_limit)) {
@@ -218,12 +230,7 @@ struct value_codec<Format, T> {
             format.report(written.error());
             return written.error().code;
         }
-        auto const complete = encoder.finish();
-        if (!complete) {
-            format.report(complete.error());
-            return complete.error().code;
-        }
-        return encoder.bytes_written();
+        return *written;
     }
 
     /** Write for a composed size calculation without reporting.

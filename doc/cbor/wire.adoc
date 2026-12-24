@@ -57,6 +57,12 @@ encoding limit. All three use the same profile, validation and byte order.
 A growing result can retain unused capacity. The one-pass policies do not
 apply to secret conversions or replace a user-defined value codec.
 
+For complete, general-profile output, the Wire schema supplies the boundaries
+and validates static field names at compile time. The writer checks dynamic
+text and keys, runtime limits and declared lengths. Deterministic output
+uses the normal encoder with key capture. A pull serializer or a user sink
+also retains its full streaming state.
+
 The decoder knows the complete input size. Invalid read settings take precedence.
 If the span exceeds `reading.max_input_bytes`, both decoders report `size_limit`
 at offset zero before reading a field. The direct call leaves the destination

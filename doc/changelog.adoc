@@ -12,6 +12,7 @@
 === Unreleased
 
 // tag::unreleased[]
+* Specialized general-profile CBOR writes for complete Wire values and shared preferred header encoding with streaming output.
 * Added exact, growing and capacity-hinted output choices to the CBOR Wire guide.
 * Enabled one-pass CBOR appends to reusable byte vectors with rollback on failure through Codecs.
 * Used direct Wire traversal for complete CBOR writes and kept resumable traversal for pull serializers.

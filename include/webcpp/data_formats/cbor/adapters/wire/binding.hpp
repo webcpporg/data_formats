@@ -199,51 +199,10 @@ struct wire_binding {
     }
 };
 
-/** The preferred head of a definite item, for comparing encoded keys. */
-struct key_head {
-    /** Initial byte and argument. */
-    std::array<char, 9> bytes{};
-    /** Used bytes. */
-    std::size_t size{};
-
-    /** Encode a major type and argument in preferred serialization.
-        @param major Major type 0 to 7.
-        @param argument Unsigned argument.
-    */
-    key_head(std::uint8_t major, std::uint64_t argument) noexcept {
-        const auto base = static_cast<unsigned>(major) << 5U;
-        if (argument < 24) {
-            bytes[0] = static_cast<char>(base | argument);
-            size = 1;
-            return;
-        }
-        std::size_t width = 8;
-        unsigned additional = 27;
-        if (argument <= 0xff) {
-            width = 1;
-            additional = 24;
-        } else if (argument <= 0xffff) {
-            width = 2;
-            additional = 25;
-        } else if (argument <= 0xffffffffULL) {
-            width = 4;
-            additional = 26;
-        }
-        bytes[0] = static_cast<char>(base | additional);
-        for (std::size_t i = 0; i < width; ++i) {
-            bytes[1 + i] = static_cast<char>(argument >> ((width - 1 - i) * 8U));
-        }
-        size = 1 + width;
-    }
-
-    /** The encoded head. */
-    [[nodiscard]] std::string_view view() const noexcept { return {bytes.data(), size}; }
-};
-
 /** The preferred encoding of a dynamic key, split into head and payload. */
 struct encoded_key {
     /** Initial byte and argument. */
-    key_head head;
+    cbor::detail::encoded_head head;
     /** String payload, empty for integers. */
     std::string_view payload;
 };
@@ -323,7 +282,13 @@ struct wire_writer {
     result_type begin_record(std::size_t n) { return result_type(out.begin_map(n)); }
 
     /** Write a record key. */
-    result_type field(std::string_view name) { return result_type(out.text(name)); }
+    result_type field(std::string_view name) {
+        if constexpr (requires { out.record_key(name); }) {
+            return result_type(out.record_key(name));
+        } else {
+            return result_type(out.text(name));
+        }
+    }
 
     /** Close a record. */
     result_type end_record() { return result_type(out.end_map()); }

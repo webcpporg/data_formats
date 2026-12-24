@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <forward_list>
 #include <limits>
 #include <map>
 #include <memory_resource>
@@ -203,9 +204,19 @@ void check_policies(T const& value) {
 void owning_strategies_agree() {
     check_policies(wire_test::sample_manifest());
     check_policies(std::vector<std::byte>(257, std::byte{0xff}));
-    check_policies(std::vector<std::int64_t>{-25, -24, 0, 23, 24, 255, 256, 65535, 65536,
-                                             (std::numeric_limits<std::int64_t>::min)(),
-                                             (std::numeric_limits<std::int64_t>::max)()});
+    check_policies(std::vector<std::int64_t>{
+        -25,
+        -24,
+        0,
+        23,
+        24,
+        255,
+        256,
+        65535,
+        65536,
+        INT64_MIN,
+        INT64_MAX,
+    });
     check_policies(std::vector<double>{1.5, -0.0, 1e300});
     check_policies(std::map<std::string, bool>{{"b", true}, {"aa", false}});
     check_policies(std::string{});
@@ -216,6 +227,77 @@ void owning_strategies_agree() {
     BOOST_TEST(issue && issue->stage == cbor::error_stage::text);
     auto const success = codecs::encode(format, std::string("ok"), codecs::tokens::reserve(8));
     BOOST_TEST(success && !issue);
+}
+
+// The streaming encoder is an independent oracle for the general Wire path.
+// Test limits on headers, payloads and closing boundaries, including bad UTF-8.
+template <class T>
+void compare_with_encoder(T const& value, cbor::encode_options options) {
+    std::array<std::uint8_t, 512> storage{};
+    cbor::bytes_encoder reference{cbor::span_sink(storage), options};
+    auto const written = cbor::adapters::write(reference, value);
+    auto const complete = reference.finish();
+    cbor::format base;
+    base.encoding = options;
+    std::optional<cbor::diagnostic> issue;
+    auto const format = cbor::adapters::with_diagnostics(base, issue);
+    auto const measured = codecs::encoded_size(format, value);
+    BOOST_TEST(!issue);
+    auto const actual = codecs::encode(format, value, codecs::tokens::dynamic);
+    if (written && complete) {
+        BOOST_TEST_EQ(measured, *complete);
+        BOOST_TEST(!issue);
+        if (BOOST_TEST(actual.has_value())) {
+            BOOST_TEST(std::ranges::equal(*actual, cbor::bytes_view(storage).first(*complete)));
+        }
+        return;
+    }
+    if (!BOOST_TEST(!complete && !actual)) {
+        return;
+    }
+    auto const& error = complete.error();
+    if (error.code == cbor::errc::size_limit) {
+        BOOST_TEST_EQ(measured, (std::numeric_limits<std::size_t>::max)());
+        BOOST_TEST(actual.error() == codecs::error::input_too_long);
+        BOOST_TEST(!issue);
+        return;
+    }
+    BOOST_TEST_EQ(measured, 0U);
+    if (!BOOST_TEST(issue.has_value())) {
+        return;
+    }
+    BOOST_TEST(actual.error() == error.code);
+    BOOST_TEST(issue->code == error.code && issue->stage == error.stage);
+    BOOST_TEST_EQ(issue->path_truncated, error.path_truncated);
+    if (!BOOST_TEST_EQ(issue->path_size, error.path_size)) {
+        return;
+    }
+    for (std::size_t i = 0; i != error.path_size; ++i) {
+        BOOST_TEST(issue->path[i].kind == error.path[i].kind);
+        BOOST_TEST_EQ(issue->path[i].index, error.path[i].index);
+    }
+}
+
+void complete_limits() {
+    auto const good = wire_test::sample_manifest();
+    auto bad = good;
+    bad.files.back().name = "\xff";
+    auto incomplete = good;
+    incomplete.files.back().name = "\xe2\x82";
+    for (std::size_t i = 0; i <= 64; ++i) {
+        compare_with_encoder(good, {.max_output_bytes = i});
+        compare_with_encoder(bad, {.max_output_bytes = i});
+        compare_with_encoder(incomplete, {.max_output_bytes = i});
+    }
+    for (std::size_t i = 0; i != 8; ++i) {
+        compare_with_encoder(good, {.max_depth = i});
+        compare_with_encoder(good, {.max_string_bytes = i});
+    }
+    compare_with_encoder(good, {.max_depth = cbor::default_traits::max_depth + 1});
+    compare_with_encoder(good, {.max_tags_per_item = cbor::default_traits::max_tags_per_item + 1});
+    compare_with_encoder(std::map<std::string, bool>{{"\xff", true}}, {});
+    compare_with_encoder(std::forward_list<int>{1, 24, -5}, {});
+    compare_with_encoder(std::array<bool, 2>{true, false}, {});
 }
 
 void round_trips() {
@@ -504,6 +586,7 @@ int main() {
     direct_writes_match_incremental_failures();
     reuse_preserves_prefix();
     owning_strategies_agree();
+    complete_limits();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();

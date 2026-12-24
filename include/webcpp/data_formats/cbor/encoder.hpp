@@ -22,6 +22,82 @@
 
 namespace webcpp::data_formats::cbor {
 
+namespace detail {
+
+/** Preferred length in bytes of a CBOR head with an unsigned argument. */
+constexpr std::size_t head_size(std::uint64_t value) noexcept {
+    if (value < 24) {
+        return 1;
+    }
+    if (value <= 0xff) {
+        return 2;
+    }
+    if (value <= 0xffff) {
+        return 3;
+    }
+    return value <= 0xffffffffULL ? 5 : 9;
+}
+
+/** A CBOR head shared by the streaming encoder, complete writes and key comparison. */
+struct encoded_head {
+    /** Initial byte followed by the big-endian payload. */
+    std::array<std::uint8_t, 9> bytes{};
+    /** Used prefix including the initial byte. */
+    std::size_t size{};
+
+    /** Fill the bytes following the initial byte. */
+    void payload(std::uint64_t value) noexcept {
+        for (std::size_t i = size - 1; i != 0; --i) {
+            bytes[i] = static_cast<std::uint8_t>(value);
+            value >>= 8U;
+        }
+    }
+
+    /** Encode the shortest unsigned argument for this major type. */
+    encoded_head(std::uint8_t major, std::uint64_t value) noexcept : size(head_size(value)) {
+        const auto base = static_cast<unsigned>(major) << 5U;
+        if (size == 1) {
+            bytes[0] = static_cast<std::uint8_t>(base | value);
+            return;
+        }
+        unsigned additional = 27;
+        if (size == 2) {
+            additional = 24;
+        } else if (size == 3) {
+            additional = 25;
+        } else if (size == 5) {
+            additional = 26;
+        }
+        bytes[0] = static_cast<std::uint8_t>(base | additional);
+        payload(value);
+    }
+
+    /** Preserve the selected floating width and bit pattern. */
+    explicit encoded_head(float_bits value) noexcept {
+        if (value.width == float_width::binary16) {
+            size = 3;
+            bytes[0] = 0xf9;
+        } else if (value.width == float_width::binary32) {
+            size = 5;
+            bytes[0] = 0xfa;
+        } else {
+            size = 9;
+            bytes[0] = 0xfb;
+        }
+        payload(value.bits);
+    }
+
+    /** Borrow the exact encoded prefix. */
+    [[nodiscard]] bytes_view data() const noexcept { return bytes_view(bytes).first(size); }
+
+    /** Expose the same bytes to the dynamic key comparator. */
+    [[nodiscard]] std::string_view view() const noexcept {
+        return {reinterpret_cast<char const*>(bytes.data()), size};
+    }
+};
+
+}  // namespace detail
+
 namespace adapters {
 template <class Encoder>
 struct event_writer;
@@ -305,27 +381,7 @@ class basic_encoder {
 
     /** Writes the shortest representation of an unsigned wire argument. */
     basic_result<void, Traits> argument(std::uint8_t major, std::uint64_t value) {
-        std::array<std::uint8_t, 9> bytes{};
-        std::size_t payload = 8;
-        unsigned additional = 27;
-        if (value < 24) {
-            payload = 0;
-            additional = static_cast<unsigned>(value);
-        } else if (value <= 0xff) {
-            payload = 1;
-            additional = 24;
-        } else if (value <= 0xffff) {
-            payload = 2;
-            additional = 25;
-        } else if (value <= 0xffffffffULL) {
-            payload = 4;
-            additional = 26;
-        }
-        bytes[0] = static_cast<std::uint8_t>((static_cast<unsigned>(major) << 5U) | additional);
-        for (std::size_t i = 0; i < payload; ++i) {
-            bytes[i + 1] = static_cast<std::uint8_t>(value >> ((payload - 1 - i) * 8U));
-        }
-        return emit(bytes_view(bytes).first(payload + 1));
+        return emit(detail::encoded_head(major, value).data());
     }
 
     /** Records a complete value after its final bytes were accepted. */
@@ -633,21 +689,7 @@ public:
         if (options_.profile != encoding_profile::general) {
             value = detail::preferred_float(value);
         }
-        std::size_t size = 8;
-        std::uint8_t initial = 0xfb;
-        if (value.width == float_width::binary16) {
-            size = 2;
-            initial = 0xf9;
-        } else if (value.width == float_width::binary32) {
-            size = 4;
-            initial = 0xfa;
-        }
-        std::array<std::uint8_t, 9> bytes{};
-        bytes[0] = initial;
-        for (std::size_t i = 0; i < size; ++i) {
-            bytes[i + 1] = static_cast<std::uint8_t>(value.bits >> ((size - i - 1) * 8U));
-        }
-        const auto emitted = emit(bytes_view(bytes).first(size + 1));
+        const auto emitted = emit(detail::encoded_head(value).data());
         if (!emitted) {
             return emitted.error();
         }
