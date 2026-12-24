@@ -72,7 +72,8 @@
         {
             "headers": [
                 "include/webcpp/data_formats/cbor/adapters/wire.hpp",
-                "include/webcpp/data_formats/cbor/adapters/wire/*.hpp"
+                "include/webcpp/data_formats/cbor/adapters/wire/*.hpp",
+                "include/webcpp/data_formats/cbor/adapters/wire/detail/*.hpp"
             ],
             "except": [
                 "include/webcpp/data_formats/cbor/adapters/wire/codecs.hpp"

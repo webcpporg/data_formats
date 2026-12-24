@@ -300,6 +300,46 @@ void complete_limits() {
     compare_with_encoder(std::array<bool, 2>{true, false}, {});
 }
 
+// Record how many times the public API starts reading the source.
+struct observed_range {
+    std::array<std::int64_t, 3> values{23, -25, 65536};
+    std::size_t& starts;
+
+    auto begin() const {
+        ++starts;
+        return values.begin();
+    }
+
+    auto end() const { return values.end(); }
+
+    [[nodiscard]] std::size_t size() const { return values.size(); }
+};
+
+void traversal_counts() {
+    std::size_t starts{};
+    observed_range const source{.starts = starts};
+    cbor::format const format;
+    auto const expected = hex("83 17 38 18 1a 00 01 00 00");
+    BOOST_TEST_EQ(codecs::encoded_size(format, source), expected.size());
+    BOOST_TEST_EQ(starts, 1U);
+    starts = 0;
+    auto const exact = codecs::encode(format, source, codecs::tokens::exact);
+    BOOST_TEST(exact && *exact == expected);
+    BOOST_TEST_EQ(starts, 2U);
+    starts = 0;
+    auto const grown = codecs::encode(format, source, codecs::tokens::dynamic);
+    BOOST_TEST(grown && *grown == expected);
+    BOOST_TEST_EQ(starts, 1U);
+    starts = 0;
+    std::vector<std::uint8_t> buffer;
+    auto const reused = codecs::encode(format, source, codecs::tokens::reuse(buffer));
+    BOOST_TEST(reused && buffer == expected);
+    BOOST_TEST_EQ(starts, 1U);
+    for (std::size_t i = 0; i <= 10; ++i) {
+        compare_with_encoder(std::forward_list<int>{1, 24, -5}, {.max_output_bytes = i});
+    }
+}
+
 void round_trips() {
     auto const value = wire_test::sample_manifest();
     std::array<std::uint8_t, 256> keys{};
@@ -587,6 +627,7 @@ int main() {
     reuse_preserves_prefix();
     owning_strategies_agree();
     complete_limits();
+    traversal_counts();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();

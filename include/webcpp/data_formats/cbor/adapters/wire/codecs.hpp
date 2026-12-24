@@ -93,12 +93,12 @@ template <class Format, class T, class Sink>
 basic_result<std::size_t, typename Format::traits_type> write_root(Format const& format,
                                                                    T const& value, Sink sink) {
     using traits = Format::traits_type;
-    if (format.encode_settings().profile == encoding_profile::general) {
-        complete_encoder<traits, Sink> encoder(sink, format.encode_settings());
+    auto const options = format.encode_settings();
+    if (options.profile == encoding_profile::general) {
+        complete_encoder<traits, Sink> encoder(sink, options);
         return encoder.encode(value);
     }
-    basic_encoder<Sink, traits> encoder(std::move(sink), format.encode_settings(),
-                                        format.key_workspace());
+    basic_encoder<Sink, traits> encoder(std::move(sink), options, format.key_workspace());
     auto const written = adapters::write(encoder, value);
     if (!written) {
         return written.error();
@@ -111,17 +111,7 @@ template <class Format, class T>
 basic_result<std::size_t, typename Format::traits_type> count_wire_value(Format const& format,
                                                                          T const& value) {
     using traits = Format::traits_type;
-    cbor::detail::counting_encoder<Format> encoder(
-        basic_counting_sink<traits>{}, format.encode_settings(), format.key_workspace());
-    auto const written = adapters::write(encoder, value);
-    if (!written) {
-        return written.error();
-    }
-    auto const complete = encoder.finish();
-    if (!complete) {
-        return complete.error();
-    }
-    return encoder.bytes_written();
+    return write_root(format, value, basic_counting_sink<traits>{});
 }
 
 }  // namespace webcpp::data_formats::cbor::adapters::detail

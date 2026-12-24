@@ -63,6 +63,12 @@ text and keys, runtime limits and declared lengths. Deterministic output
 uses the normal encoder with key capture. A pull serializer or a user sink
 also retains its full streaming state.
 
+Exact sizing in the general profile counts preferred argument widths,
+payloads and indefinite markers without constructing encoded headers.
+The counter validates UTF-8 and the same bounds in the same order as a
+write. Size calculation does not publish a diagnostic. Static field
+names have already passed UTF-8 validation in the schema.
+
 The decoder knows the complete input size. Invalid read settings take precedence.
 If the span exceeds `reading.max_input_bytes`, both decoders report `size_limit`
 at offset zero before reading a field. The direct call leaves the destination

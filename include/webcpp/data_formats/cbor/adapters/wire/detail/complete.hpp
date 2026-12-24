@@ -13,8 +13,10 @@
 #include <webcpp/data_formats/cbor/detail/utf8.hpp>
 #include <webcpp/data_formats/cbor/encoder.hpp>
 #include <webcpp/data_formats/cbor/options.hpp>
+#include <webcpp/data_formats/cbor/sink.hpp>
 
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -30,6 +32,9 @@ namespace webcpp::data_formats::cbor::adapters::detail {
 */
 template <class Traits, class Sink>
 class complete_encoder {
+    /** Counting never constructs headers or writes to a sink. */
+    static constexpr bool counting = std::same_as<Sink, basic_counting_sink<Traits>>;
+
     /** Current item and expected length of a typed array or map. */
     struct frame {
         /** The location of the next child. */
@@ -92,24 +97,38 @@ class complete_encoder {
         return true;
     }
 
-    /** Only private vector and span destinations can be selected here. */
-    bool emit(bytes_view bytes) {
-        if (bytes.size() > options_.max_output_bytes - written_) {
+    /** Charge the same output limit for writes and size requests. */
+    bool count(std::size_t n) {
+        if (n > options_.max_output_bytes - written_) {
             return fail(errc::size_limit);
         }
-        auto const result = sink_.write(bytes);
-        if (!result) {
-            return result.error().code == errc::size_limit
-                       ? fail(errc::size_limit)
-                       : fail(errc::output_too_small, error_stage::output);
-        }
-        written_ += bytes.size();
+        written_ += n;
         return true;
     }
 
-    /** A definite CBOR item head. */
+    /** Deliver bytes only to a span or a growing vector. */
+    bool emit(bytes_view bytes) {
+        if (!count(bytes.size())) {
+            return false;
+        }
+        if constexpr (!counting) {
+            auto const result = sink_.write(bytes);
+            if (!result) {
+                return result.error().code == errc::size_limit
+                           ? fail(errc::size_limit)
+                           : fail(errc::output_too_small, error_stage::output);
+            }
+        }
+        return true;
+    }
+
+    /** Select width calculation or actual header encoding at compile time. */
     bool head(std::uint8_t major, std::uint64_t value) {
-        return emit(cbor::detail::encoded_head(major, value).data());
+        if constexpr (counting) {
+            return count(cbor::detail::head_size(value));
+        } else {
+            return emit(cbor::detail::encoded_head(major, value).data());
+        }
     }
 
     /** Emit an indefinite start or break byte. */
@@ -244,7 +263,11 @@ public:
 
     /** Wire supplies an exact binary32 or binary64 payload. */
     bool floating_point(float_bits value) {
-        return available() && emit(cbor::detail::encoded_head(value).data()) && advance();
+        if constexpr (counting) {
+            return available() && count(value.width == float_width::binary32 ? 5 : 9) && advance();
+        } else {
+            return available() && emit(cbor::detail::encoded_head(value).data()) && advance();
+        }
     }
 };
 
