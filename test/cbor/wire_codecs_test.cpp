@@ -305,12 +305,12 @@ struct observed_range {
     std::array<std::int64_t, 3> values{23, -25, 65536};
     std::size_t& starts;
 
-    auto begin() const {
+    [[nodiscard]] auto begin() const {
         ++starts;
         return values.begin();
     }
 
-    auto end() const { return values.end(); }
+    [[nodiscard]] auto end() const { return values.end(); }
 
     [[nodiscard]] std::size_t size() const { return values.size(); }
 };
