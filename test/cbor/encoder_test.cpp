@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <new>
 #include <string_view>
 #include <vector>
 
@@ -314,9 +315,120 @@ void completion_and_borrowed_payload_are_observable() {
     BOOST_TEST(copying.done());
 }
 
+#ifndef WEBCPP_DATA_FORMATS_CBOR_NO_EXCEPTIONS
+// A caller catching a payload exception must not be able to complete a
+// truncated root by writing an unrelated scalar after the string header.
+struct throwing_sink {
+    cbor::span_sink output;
+
+    cbor::result<void> write(cbor::bytes_view bytes) {
+        if (output.bytes_written() == 1 && bytes.size() == 2) {
+            throw std::bad_alloc{};
+        }
+        return output.write(bytes);
+    }
+};
+
+void interrupted_strings_keep_the_open_frame() {
+    std::array<std::uint8_t, 8> output{};
+    for (bool const text : {true, false}) {
+        cbor::basic_encoder<throwing_sink> encoder{throwing_sink{cbor::span_sink(output)}};
+        try {
+            std::array<std::uint8_t, 2> const payload{0x41, 0x42};
+            static_cast<void>(text ? encoder.text("AB") : encoder.bytes(payload));
+            BOOST_ERROR("expected a payload exception");
+        } catch (std::bad_alloc const&) {
+            BOOST_TEST_EQ(encoder.bytes_written(), 1U);
+        }
+        auto const write = encoder.unsigned_integer(0);
+        if (BOOST_TEST(!write)) {
+            BOOST_TEST(write.error().code == cbor::errc::invalid_state);
+        }
+        BOOST_TEST(!encoder.finish());
+    }
+}
+#endif
+
+void whole_byte_keys_match_streamed_keys() {
+    std::array<std::uint8_t, 2> const key{0x80, 0xff};
+    for (auto const profile : {
+             cbor::encoding_profile::rfc8949_core_deterministic,
+             cbor::encoding_profile::rfc8949_length_first,
+         }) {
+        std::array<std::uint8_t, 16> a{};
+        auto b = a;
+        auto keys_a = a;
+        auto keys_b = b;
+        cbor::encode_options const options{.profile = profile};
+        cbor::bytes_encoder whole{cbor::span_sink(a), options, cbor::encoding_workspace{keys_a}};
+        cbor::bytes_encoder parts{cbor::span_sink(b), options, cbor::encoding_workspace{keys_b}};
+        BOOST_TEST(whole.begin_map(2) && parts.begin_map(2));
+        BOOST_TEST(whole.bytes(key));
+        BOOST_TEST(parts.begin_bytes(key.size()) && parts.bytes_part(key) && parts.end_bytes());
+        BOOST_TEST(whole.null() && parts.null());
+        auto const result = whole.bytes(key);
+        BOOST_TEST(parts.begin_bytes(key.size()) && parts.bytes_part(key));
+        auto const streamed = parts.end_bytes();
+        if (BOOST_TEST(!result && !streamed)) {
+            BOOST_TEST(result.error().code == cbor::errc::non_deterministic_encoding);
+            BOOST_TEST(result.error().code == streamed.error().code);
+            BOOST_TEST(result.error().stage == streamed.error().stage);
+        }
+        BOOST_TEST_EQ(whole.bytes_written(), parts.bytes_written());
+        BOOST_TEST(a == b);
+        BOOST_TEST(keys_a == keys_b);
+    }
+}
+
+// The one-call path must preserve the streamed error, even when the payload
+// is incomplete and writing that payload would exhaust the output first.
+void whole_strings_match_one_streamed_part() {
+    using namespace std::string_view_literals;
+    for (auto const text : {""sv, "hello"sv, "\xc3\xa9"sv, "a\xff"sv, "\xe2\x82"sv}) {
+        for (std::size_t limit = 1; limit <= text.size() + 3; ++limit) {
+            std::array<std::uint8_t, 12> a{};
+            auto b = a;
+            cbor::encode_options const options{.max_output_bytes = limit};
+            cbor::bytes_encoder whole{cbor::span_sink(a), options};
+            cbor::bytes_encoder parts{cbor::span_sink(b), options};
+            BOOST_TEST(whole.begin_array(1).has_value());
+            BOOST_TEST(parts.begin_array(1).has_value());
+            auto const result = whole.text(text);
+            auto streamed = parts.begin_text(text.size());
+            if (streamed) {
+                streamed = parts.text_part(text);
+            }
+            if (streamed) {
+                streamed = parts.end_text();
+            }
+            BOOST_TEST_EQ(result.has_value(), streamed.has_value());
+            BOOST_TEST_EQ(whole.bytes_written(), parts.bytes_written());
+            BOOST_TEST(a == b);
+            if (result && streamed) {
+                BOOST_TEST(whole.end_array() && parts.end_array());
+                BOOST_TEST(whole.finish() && parts.finish());
+            } else if (!result && !streamed) {
+                auto const& error = result.error();
+                BOOST_TEST(error.code == streamed.error().code);
+                BOOST_TEST(error.stage == streamed.error().stage);
+                BOOST_TEST_EQ(error.path_size, 1U);
+                BOOST_TEST(error.path[0].kind == cbor::path_kind::array_element);
+                BOOST_TEST_EQ(error.path[0].index, 0U);
+                auto const failed = whole.finish();
+                BOOST_TEST(!failed && failed.error().code == error.code);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
+    whole_strings_match_one_streamed_part();
+    whole_byte_keys_match_streamed_keys();
+#ifndef WEBCPP_DATA_FORMATS_CBOR_NO_EXCEPTIONS
+    interrupted_strings_keep_the_open_frame();
+#endif
     the_first_output_failure_is_sticky_until_explicit_reset();
     containers_tags_and_completion_require_balanced_state();
     streaming_strings_validate_transport_and_encoded_chunk_boundaries();

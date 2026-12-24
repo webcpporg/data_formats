@@ -355,9 +355,42 @@ void composed_sizes() {
     BOOST_TEST(!collector.has_value());
 }
 
+// A direct codec call does not imply a successful size check. A zero size
+// from the public sizing phase must still report the original nested failure.
+void checked_and_direct_writes_preserve_refusals() {
+    std::optional<cbor::diagnostic> collector;
+    auto const format = cbor::adapters::with_diagnostics(cbor::format(), collector);
+    using codec = codecs::value_codec<decltype(format), model::manifest>;
+    model::manifest value{.files = {{.name = "ok"}, {.name = "\xff"}}};
+    std::array<std::uint8_t, 128> output{};
+    output.fill(0xa5);
+    auto const original = output;
+    auto const direct = codec::encode(format, value, output);
+    BOOST_TEST(!direct && direct.error() == cbor::errc::invalid_utf8);
+    BOOST_TEST(output == original);
+    collector.reset();
+    auto const invalid = codecs::encode(format, value, cbor::writable_bytes(output));
+    BOOST_TEST(!invalid && invalid.error() == cbor::errc::invalid_utf8);
+    BOOST_TEST(output == original);
+    if (BOOST_TEST(collector && collector->path_size == 3U)) {
+        BOOST_TEST(collector->path[0].kind == cbor::path_kind::map_value);
+        BOOST_TEST(collector->path[1].kind == cbor::path_kind::array_element);
+        BOOST_TEST_EQ(collector->path[1].index, 1U);
+        BOOST_TEST(collector->path[2].kind == cbor::path_kind::map_value);
+    }
+    value.files[1].name = "recovered";
+    auto const small = codec::encode(format, value, cbor::writable_bytes(output).first(4));
+    BOOST_TEST(!small && small.error() == cbor::errc::output_too_small);
+    BOOST_TEST(output == original);
+    auto const retry = codecs::encode(format, value, cbor::writable_bytes(output));
+    BOOST_TEST(retry && *retry == codecs::encoded_size(format, value));
+    BOOST_TEST(!collector.has_value());
+}
+
 }  // namespace
 
 int main() {
+    checked_and_direct_writes_preserve_refusals();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();

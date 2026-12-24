@@ -264,8 +264,10 @@ class basic_encoder {
             return poison(error(errc::size_limit, error_stage::resource));
         }
         std::size_t captures = 0;
-        for (std::size_t i = 0; i < stack_size_; ++i) {
-            captures += stack_[i].key_open ? 1 : 0;
+        if (options_.profile != encoding_profile::general) {
+            for (std::size_t i = 0; i < stack_size_; ++i) {
+                captures += stack_[i].key_open ? 1 : 0;
+            }
         }
         if (captures != 0 &&
             bytes.size() > (workspace_.key_bytes.size() - arena_used_) / captures) {
@@ -290,9 +292,11 @@ class basic_encoder {
             }
             return poison(diagnostic);
         }
-        for (std::size_t i = 0; i < stack_size_; ++i) {
-            if (stack_[i].key_open) {
-                capture(stack_[i], bytes);
+        if (captures != 0) {
+            for (std::size_t i = 0; i < stack_size_; ++i) {
+                if (stack_[i].key_open) {
+                    capture(stack_[i], bytes);
+                }
             }
         }
         written_ += bytes.size();
@@ -362,9 +366,9 @@ class basic_encoder {
         return complete_item();
     }
 
-    /** Opens a container or string using explicit fixed frame capacity. */
-    basic_result<void, Traits> open(std::uint8_t major, std::uint64_t declared,
-                                    bool indefinite_length) {
+    /** Check and emit the opening argument before committing a new item. */
+    basic_result<void, Traits> open_head(std::uint8_t major, std::uint64_t declared,
+                                         bool indefinite_length) {
         const auto allowed = before_item();
         if (!allowed) {
             return allowed.error();
@@ -382,15 +386,19 @@ class basic_encoder {
         if (indefinite_length && options_.profile != encoding_profile::general) {
             return poison(error(errc::non_deterministic_encoding, error_stage::validation));
         }
-        basic_result<void, Traits> emitted{};
         if (indefinite_length) {
             const auto initial =
                 static_cast<std::uint8_t>((static_cast<unsigned>(major) << 5U) | 31U);
             const std::array<std::uint8_t, 1> opening{initial};
-            emitted = emit(opening);
-        } else {
-            emitted = argument(major, declared);
+            return emit(opening);
         }
+        return argument(major, declared);
+    }
+
+    /** Opens a container or string using explicit fixed frame capacity. */
+    basic_result<void, Traits> open(std::uint8_t major, std::uint64_t declared,
+                                    bool indefinite_length) {
+        const auto emitted = open_head(major, declared, indefinite_length);
         if (!emitted) {
             return emitted.error();
         }
@@ -461,6 +469,42 @@ class basic_encoder {
         current.chunk_remaining = size;
         current.utf8 = {};
         return {};
+    }
+
+    /** Write a complete definite string, preserving single-part failure order. */
+    basic_result<void, Traits> whole_string(std::uint8_t major, bytes_view bytes) {
+        if constexpr (!std::same_as<Sink, basic_counting_sink<Traits>> &&
+                      !std::same_as<Sink, basic_span_sink<Traits>>) {
+            // A user sink can throw on the payload after accepting the head.
+            // Retain the open frame, including any borrowed part's UTF-8 state.
+            const auto started = open(major, bytes.size(), false);
+            if (!started) {
+                return started.error();
+            }
+            const auto written = part(major, bytes);
+            if (!written) {
+                return written.error();
+            }
+            return close_string(major);
+        }
+        // Built-in sinks cannot suspend or throw. Avoid a transient frame.
+        const auto opened = open_head(major, bytes.size(), false);
+        if (!opened) {
+            return opened.error();
+        }
+        tags_ = 0;
+        detail::utf8_state utf8;
+        if (major == 3 && utf8.push_span(bytes) != bytes.size()) {
+            return poison(error(errc::invalid_utf8, error_stage::text));
+        }
+        const auto emitted = emit(bytes, true);
+        if (!emitted) {
+            return emitted.error();
+        }
+        if (!utf8.complete()) {
+            return poison(error(errc::invalid_utf8, error_stage::text));
+        }
+        return complete_item();
     }
 
     /** Validates and emits one payload part without buffering the string.
@@ -756,15 +800,8 @@ public:
      @return Success or the sticky first diagnostic.
     */
     [[nodiscard]] basic_result<void, Traits> text(std::string_view value) {
-        const auto opened = begin_text(value.size());
-        if (!opened) {
-            return opened.error();
-        }
-        const auto written = text_part(value);
-        if (!written) {
-            return written.error();
-        }
-        return end_text();
+        return whole_string(
+            3, bytes_view(reinterpret_cast<std::uint8_t const*>(value.data()), value.size()));
     }
 
     /** Writes one complete encoded chunk inside an indefinite text string.
@@ -831,15 +868,7 @@ public:
      @return Success or the sticky first diagnostic.
     */
     [[nodiscard]] basic_result<void, Traits> bytes(bytes_view value) {
-        const auto opened = begin_bytes(value.size());
-        if (!opened) {
-            return opened.error();
-        }
-        const auto written = bytes_part(value);
-        if (!written) {
-            return written.error();
-        }
-        return end_bytes();
+        return whole_string(2, value);
     }
 
     /** Writes one complete encoded chunk inside an indefinite bytes string.

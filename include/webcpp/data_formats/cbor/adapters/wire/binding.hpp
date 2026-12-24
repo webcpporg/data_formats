@@ -309,61 +309,66 @@ bool encoded_less(K const& a, K const& b, encoding_profile profile) noexcept {
     dynamic keys are sorted by their complete encodings. The encoder checks
     the order again.
     @tparam Encoder A CBOR basic_encoder.
+    @tparam Status The full result for a pull serializer, or bool for a
+        complete write whose encoder already retains the first failure.
 */
-template <class Encoder>
+template <class Encoder, class Status = basic_result<void, typename Encoder::traits_type>>
 struct wire_writer {
-    /** The encoder's result type. */
-    using result_type = basic_result<void, typename Encoder::traits_type>;
+    /** The result passed to the traversal. */
+    using result_type = Status;
     /** Encoder borrowed for one step. */
     Encoder& out;
 
     /** Open a record of n fields. */
-    result_type begin_record(std::size_t n) { return out.begin_map(n); }
+    result_type begin_record(std::size_t n) { return result_type(out.begin_map(n)); }
 
     /** Write a record key. */
-    result_type field(std::string_view name) { return out.text(name); }
+    result_type field(std::string_view name) { return result_type(out.text(name)); }
 
     /** Close a record. */
-    result_type end_record() { return out.end_map(); }
+    result_type end_record() { return result_type(out.end_map()); }
 
     /** Open a sequence. */
     result_type begin_sequence(std::optional<std::size_t> n) {
-        return n ? out.begin_array(*n) : out.begin_array(indefinite);
+        return result_type(n ? out.begin_array(*n) : out.begin_array(indefinite));
     }
 
     /** Close a sequence. */
-    result_type end_sequence() { return out.end_array(); }
+    result_type end_sequence() { return result_type(out.end_array()); }
 
     /** Open a dynamic map. */
     result_type begin_map(std::optional<std::size_t> n) {
-        return n ? out.begin_map(*n) : out.begin_map(indefinite);
+        return result_type(n ? out.begin_map(*n) : out.begin_map(indefinite));
     }
 
     /** Close a dynamic map. */
-    result_type end_map() { return out.end_map(); }
+    result_type end_map() { return result_type(out.end_map()); }
 
     /** Write one leaf with its exact CBOR representation. */
     template <class T>
     result_type leaf(T const& value) {
         if constexpr (std::same_as<T, bool>) {
-            return out.boolean(value);
+            return result_type(out.boolean(value));
         } else if constexpr (integer_leaf<T>) {
             if constexpr (std::is_signed_v<T>) {
                 if (value < 0) {
-                    return out.negative_integer(static_cast<std::uint64_t>(-(value + 1)));
+                    return result_type(
+                        out.negative_integer(static_cast<std::uint64_t>(-(value + 1))));
                 }
             }
-            return out.unsigned_integer(static_cast<std::uint64_t>(value));
+            return result_type(out.unsigned_integer(static_cast<std::uint64_t>(value)));
         } else if constexpr (std::same_as<T, std::string>) {
-            return out.text(value);
+            return result_type(out.text(value));
         } else if constexpr (std::same_as<T, double>) {
-            return out.floating_point({float_width::binary64, std::bit_cast<std::uint64_t>(value)});
+            return result_type(
+                out.floating_point({float_width::binary64, std::bit_cast<std::uint64_t>(value)}));
         } else if constexpr (std::same_as<T, float>) {
-            return out.floating_point({float_width::binary32, std::bit_cast<std::uint32_t>(value)});
+            return result_type(
+                out.floating_point({float_width::binary32, std::bit_cast<std::uint32_t>(value)}));
         } else {
             static_assert(byte_leaf<T>);
-            return out.bytes(
-                bytes_view(reinterpret_cast<std::uint8_t const*>(value.data()), value.size()));
+            return result_type(out.bytes(
+                bytes_view(reinterpret_cast<std::uint8_t const*>(value.data()), value.size())));
         }
     }
 
@@ -430,11 +435,11 @@ template <class Sink, class Traits, wire_source T>
 [[nodiscard]] basic_result<void, Traits> write(basic_encoder<Sink, Traits>& encoder,
                                                T const& source) {
     wire::output_traversal<T, detail::wire_binding> traversal(source);
-    detail::wire_writer<basic_encoder<Sink, Traits>> writer{encoder};
+    detail::wire_writer<basic_encoder<Sink, Traits>, bool> writer{encoder};
     do {
-        auto status = traversal(writer);
-        if (!status) {
-            return status;
+        if (!traversal(writer)) {
+            // finish returns the sticky failure before checking container balance.
+            return encoder.finish().error();
         }
     } while (!traversal.done());
     return {};

@@ -12,6 +12,7 @@
 === Unreleased
 
 // tag::unreleased[]
+* Reduced CBOR encoding overhead for Wire values and complete text and byte strings while preserving diagnostics and checked output.
 // end::unreleased[]
 
 [#data_formats-changelog-0-1-0]

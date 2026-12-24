@@ -145,6 +145,18 @@ struct value_codec<Format, T> {
             format.report(error);
             return error.code;
         }
+        return encode_preflighted(format, value, output_buffer.first(*size));
+    }
+
+    /** Write after a successful exact count on this source and format.
+        @param format Unchanged profile, limits, key workspace and collectors.
+        @param value The same stable source used for sizing.
+        @param output_buffer Disjoint storage for the exact, nonzero encoded size.
+        @return Bytes written, or the reported native error code.
+    */
+    static result<std::size_t> encode_preflighted(Format const& format, T const& value,
+                                                  std::span<std::uint8_t> output_buffer) {
+        using traits = Format::traits_type;
         data_formats::cbor::detail::output_encoder<Format> encoder(
             data_formats::cbor::basic_span_sink<traits>{output_buffer}, format.encode_settings(),
             format.key_workspace());
