@@ -12,6 +12,7 @@
 === Unreleased
 
 // tag::unreleased[]
+* Used direct Wire traversal for complete CBOR writes and kept resumable traversal for pull serializers.
 * Reduced CBOR encoding overhead for Wire values and complete text and byte strings while preserving diagnostics and checked output.
 // end::unreleased[]
 

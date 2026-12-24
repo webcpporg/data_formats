@@ -108,6 +108,42 @@ cbor::format deterministic(std::array<std::uint8_t, 256>& keys) {
     return format;
 }
 
+// A complete traversal must stop at the same failed operation as the
+// resumable path, even when a short output splits a field from its value.
+void direct_writes_match_incremental_failures() {
+    auto const value = wire_test::sample_manifest();
+    for (std::size_t n = 0; n <= 64; ++n) {
+        std::array<std::uint8_t, 64> a{};
+        auto b = a;
+        cbor::bytes_encoder direct{cbor::span_sink(cbor::writable_bytes(a).first(n))};
+        cbor::bytes_encoder incremental{cbor::span_sink(cbor::writable_bytes(b).first(n))};
+        namespace binding = cbor::adapters::detail;
+        binding::wire_writer<cbor::bytes_encoder, bool> writer{direct};
+        auto const ok = wire::write_direct<binding::wire_binding>(value, writer);
+        binding::wire_writer<cbor::bytes_encoder, bool> steps{incremental};
+        wire::output_traversal<model::manifest, binding::wire_binding> cursor(value);
+        while (!cursor.done() && cursor(steps)) {
+        }
+        auto const first = direct.finish();
+        auto const second = incremental.finish();
+        BOOST_TEST_EQ(ok, cursor.done());
+        BOOST_TEST_EQ(first.has_value(), second.has_value());
+        BOOST_TEST(a == b);
+        BOOST_TEST_EQ(direct.bytes_written(), incremental.bytes_written());
+        if (!first && !second) {
+            BOOST_TEST(first.error().code == second.error().code);
+            BOOST_TEST(first.error().stage == second.error().stage);
+            if (!BOOST_TEST_EQ(first.error().path_size, second.error().path_size)) {
+                return;
+            }
+            for (std::size_t i = 0; i != first.error().path_size; ++i) {
+                BOOST_TEST(first.error().path[i].kind == second.error().path[i].kind);
+                BOOST_TEST_EQ(first.error().path[i].index, second.error().path[i].index);
+            }
+        }
+    }
+}
+
 void round_trips() {
     auto const value = wire_test::sample_manifest();
     std::array<std::uint8_t, 256> keys{};
@@ -391,6 +427,7 @@ void checked_and_direct_writes_preserve_refusals() {
 
 int main() {
     checked_and_direct_writes_preserve_refusals();
+    direct_writes_match_incremental_failures();
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();

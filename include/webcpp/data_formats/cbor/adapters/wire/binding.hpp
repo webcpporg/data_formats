@@ -421,7 +421,7 @@ using typed_reader = wire::typed_reader<T, detail::wire_binding>;
 
 /** Write one application value as a complete CBOR root.
 
-    The traversal submits one encoder operation per step and never builds a
+    The direct traversal submits operations to the encoder without building a
     document. The encoder's profile selects the record and map key order. The
     root is complete on success; call the encoder's finish to commit it.
     @tparam Sink Encoder sink.
@@ -434,14 +434,11 @@ using typed_reader = wire::typed_reader<T, detail::wire_binding>;
 template <class Sink, class Traits, wire_source T>
 [[nodiscard]] basic_result<void, Traits> write(basic_encoder<Sink, Traits>& encoder,
                                                T const& source) {
-    wire::output_traversal<T, detail::wire_binding> traversal(source);
     detail::wire_writer<basic_encoder<Sink, Traits>, bool> writer{encoder};
-    do {
-        if (!traversal(writer)) {
-            // finish returns the sticky failure before checking container balance.
-            return encoder.finish().error();
-        }
-    } while (!traversal.done());
+    if (!wire::write_direct<detail::wire_binding>(source, writer)) {
+        // finish returns the sticky failure before checking container balance.
+        return encoder.finish().error();
+    }
     return {};
 }
 

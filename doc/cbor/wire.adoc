@@ -32,7 +32,11 @@ include::{examples}/cbor/wire.cpp[tag=name,indent=0]
 
 The Wire binding adds `codecs::encode`, `codecs::decode<T>` and
 `codecs::decode_into` for supported types with a `cbor::format`.
-Encoding counts the exact size with the format's profile and key workspace,
+A complete write traverses the typed source directly. Only a pull serializer
+needs a resumable traversal. Both preserve the same ordering and stop on
+the first rejected operation.
+
+Default encoding counts the exact size with the format's profile and key workspace,
 then writes into the preflighted output. Decoding checks a single root
 without building an index and rejects trailing bytes.
 
