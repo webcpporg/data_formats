@@ -119,6 +119,28 @@ void output_spans() {
         codecs::encode(fmt, entry, std::span<std::uint8_t>(raw).first(size - 1));
     BOOST_TEST(!short_result);
     BOOST_TEST(short_result.error() == codecs::error::output_too_small);
+    BOOST_TEST(std::ranges::all_of(raw, [](auto byte) { return byte == 0xcc; }));
+}
+
+void append_document() {
+    model::file_entry const entry{.name = "demo", .size = 42};
+    std::size_t size = 0;
+    bson::format fmt{.planned_size = &size};
+    std::vector<std::uint8_t> target{0xaa, 0xbb};
+    auto const append = codecs::encode(fmt, entry, codecs::tokens::append_to(target));
+    BOOST_TEST(append.has_value());
+    BOOST_TEST_EQ(size, 36u);
+    BOOST_TEST_EQ(to_hex(as_bytes_of(target)),
+                  "aabb24000000026e616d65000500000064656d6f00126c656e677468002a0000000000000000");
+
+    // A rejection during sizing must preserve both the prefix and the size receiver.
+    auto const before = target;
+    size = 0;
+    fmt.limits.max_key_size = 5;
+    auto const refused = codecs::encode(fmt, entry, codecs::tokens::append_to(target));
+    BOOST_TEST(!refused && refused.error() == bson::errc::size_limit_exceeded);
+    BOOST_TEST_EQ(size, 0u);
+    BOOST_TEST(target == before);
 }
 
 void refusals() {
@@ -165,6 +187,7 @@ void refusals() {
 int main() {
     round_trip();
     output_spans();
+    append_document();
     refusals();
     return boost::report_errors();
 }

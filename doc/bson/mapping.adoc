@@ -59,7 +59,7 @@ of complete entries. A record can be partly updated after a failed
 |`codecs::decode_into(fmt, input, out)` |Strict single document, decoded straight into `out` by the push parser driving a `wire::typed_reader`: no index, no copy of the document. Malformed input is reported as malformed even when the destination refused an earlier value.
 |`parser_for<T>` |The same typed reading fed in fragments of any size; `reset()` readies it for the next root after a success or any failure.
 |`parse_view(input)` and `adapters::project(value, out, ec)` |Navigate a validated index, then convert any value of it, without reparsing.
-|`codecs::encode(fmt, value)` |The complete document through the pull serializer.
+|`codecs::encode(fmt, value)` |The complete document with its lengths patched in place.
 |`serializer` |The pull serializer, for caller buffers.
 |`adapters::write(encoder, value)` |The push encoder, for any seekable sink.
 |`adapters::typed_reader<T>` |The Wire visitor; drive it with `wire::drive` over a `wire_cursor`.
@@ -137,9 +137,13 @@ an event the writer lacks, which Wire reports as
 `<webcpp/data_formats/bson/codecs.hpp>` specializes `webcpp::codecs::value_codec` for
 `bson::format` and every document source: `encoded_size` counts with the
 push encoder over a counting sink (`SIZE_MAX` for a size refusal), `encode`
-writes into the preflighted span with the serializer (`output_too_small`
-when it does not fit), and `decode` parses one document into a fresh value
-using the format's limits, reading policies and unknown-key policy.
+writes directly into the measured span and patches each document length
+when that document closes. There is no separate length table for this span.
+A short span fails with `output_too_small` before writing. The pull serializer
+still plans lengths for forward-only output. The separate size query uses the
+default memory resource. The write uses the configured resource for nested
+frames. The `decode` operation parses one document into a fresh value using
+the format's limits, reading policies and unknown-key policy.
 For an existing record, call `codecs::decode_into(fmt, input, out)`.
 BSON rejects a plain `char[N]` at compile time. Pass a span with the
 document's exact extent, including the final zero.

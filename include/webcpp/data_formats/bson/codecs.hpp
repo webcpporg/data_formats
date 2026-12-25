@@ -14,6 +14,7 @@
 #include <webcpp/data_formats/bson/encoder.hpp>
 #include <webcpp/data_formats/bson/sink.hpp>
 
+#include <webcpp/wire/error.hpp>
 #include <webcpp/wire/project.hpp>
 
 #include <boost/system/error_code.hpp>
@@ -47,7 +48,11 @@ struct format {
     regex_option_policy regex_options = regex_option_policy::preserve;
     /** Policy for unknown record keys on input. */
     wire::project_options mapping{};
-    /** Storage for the sizing plan and nested encoder frames. */
+    /** Storage for nested encoder frames when writing and for any forward-only plan.
+
+        The separate size query uses the default resource, preserving this
+        resource for writing even when it is a monotonic arena.
+    */
     std::pmr::memory_resource* resource = nullptr;
     /** Optional receiver of the exact size when writing starts. */
     std::size_t* planned_size = nullptr;
@@ -78,9 +83,9 @@ namespace webcpp::codecs {
 
 /** Convert a described record or a dynamic map to and from one BSON document.
 
-    encoded_size counts with the push encoder over a counting sink, which
-    checks everything the writer checks; encode writes into the preflighted
-    span with the pull serializer; decode parses the single document
+    encoded_size checks and counts with the push encoder. An exact
+    preflighted span lets the same encoder patch the lengths in place,
+    without a separate length table. decode parses the single document
     directly into a fresh value, without an index, and fails on trailing
     bytes. The source must stay unchanged between sizing and writing and
     disjoint from the output. Allocation and application exceptions
@@ -113,7 +118,35 @@ struct value_codec<data_formats::bson::format, T> {
         return 0;
     }
 
-    /** Write the document into the preflighted span.
+    /** Write after a successful count on this source and format.
+        @param fmt Unchanged budgets and map order.
+        @param value The same stable source used for sizing.
+        @param out Disjoint storage for the exact, nonempty result.
+        @return Bytes written, a BSON error, or output_too_small.
+    */
+    [[nodiscard]] static result<std::size_t> encode_preflighted(
+        data_formats::bson::format const& fmt, T const& value, std::span<std::uint8_t> out) {
+        namespace bson = data_formats::bson;
+        if (fmt.planned_size != nullptr) {
+            *fmt.planned_size = out.size();
+        }
+        bson::span_sink sink(std::as_writable_bytes(out));
+        auto* const resource =
+            fmt.resource != nullptr ? fmt.resource : std::pmr::get_default_resource();
+        bson::encoder<bson::span_sink> encoder(sink, bson::encode_options{fmt.limits}, resource);
+        if (auto const r = bson::adapters::write(encoder, value, fmt.maps); !r) {
+            if (r.error() == wire::errc::insufficient_buffer) {
+                return error::output_too_small;
+            }
+            return r.error();
+        }
+        if (sink.position() != out.size()) {
+            return bson::make_error_code(bson::errc::invalid_state);
+        }
+        return sink.position();
+    }
+
+    /** Write a document without requiring a previous size query.
         @param fmt Budgets and map order.
         @param value Stable source.
         @param out Output storage disjoint from the source.

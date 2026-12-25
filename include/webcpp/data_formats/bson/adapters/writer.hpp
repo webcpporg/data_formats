@@ -53,6 +53,8 @@ struct wire_writer {
     Encoder& out;
     /** Map order for an encoder without options of its own. */
     map_order maps = map_order::iteration;
+    /** Refusal raised by the binding before it can call the encoder. */
+    code conversion_error{};
 
     /** Open a record. */
     status begin_record(std::size_t /*unused*/) { return out.begin_document(); }
@@ -92,7 +94,8 @@ struct wire_writer {
                 // The parentheses keep a windows.h max macro from expanding.
                 // NOLINTNEXTLINE(readability-redundant-parentheses)
                 if (value > static_cast<T>((std::numeric_limits<std::int64_t>::max)())) {
-                    return make_error_code(errc::unsupported_value);
+                    conversion_error = make_error_code(errc::unsupported_value);
+                    return conversion_error;
                 }
                 return out.int64(static_cast<std::int64_t>(value));
             }
@@ -148,14 +151,10 @@ struct wire_writer {
 template <class Sink, document_source T>
 [[nodiscard]] boost::system::result<void> write(encoder<Sink>& out, T const& value,
                                                 map_order maps = map_order::iteration) {
-    wire::output_traversal<T, detail::wire_binding> traversal(value);
     detail::wire_writer<encoder<Sink>> writer{out, maps};
-    do {
-        auto status = traversal(writer);
-        if (!status) {
-            return status;
-        }
-    } while (!traversal.done());
+    if (!wire::write_direct<detail::wire_binding>(value, writer)) {
+        return writer.conversion_error ? writer.conversion_error : out.error();
+    }
     return {};
 }
 

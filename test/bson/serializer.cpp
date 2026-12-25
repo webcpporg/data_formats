@@ -66,6 +66,22 @@ struct deep {
 };
 BOOST_DESCRIBE_STRUCT(deep, (), (cube))
 
+/** One root and 16 arrays cross the encoder's inline frame capacity. */
+template <std::size_t Depth>
+struct arrays {
+    using type = std::array<typename arrays<Depth - 1>::type, 1>;
+};
+
+template <>
+struct arrays<0> {
+    using type = std::int32_t;
+};
+
+struct nested {
+    arrays<16>::type rows{};
+};
+BOOST_DESCRIBE_STRUCT(nested, (), (rows))
+
 }  // namespace shapes
 
 /** The reference output: the push encoder over a growable container. */
@@ -319,6 +335,39 @@ void planned_size() {
     BOOST_TEST(out == pushed(value));
 }
 
+void complete_output_resource() {
+    // A shallow value with many siblings needs a plan for forward-only
+    // output, but a preflighted contiguous result can patch lengths in place.
+    auto const value = make_bundle();
+    auto const expected = pushed(value);
+    counting_resource resource;
+    std::size_t size = 0;
+    bson::format const fmt{.resource = &resource, .planned_size = &size};
+    error_code ec;
+    auto const out = test_support::take(webcpp::codecs::encode(fmt, value), ec);
+    BOOST_TEST(!ec);
+    BOOST_TEST(out == expected);
+    BOOST_TEST_EQ(size, expected.size());
+    BOOST_TEST_EQ(resource.calls, 0u);
+}
+
+void sizing_resource() {
+    // Counting must leave the caller's arena available for the writing pass.
+    shapes::nested const value{};
+    counting_resource resource;
+    std::size_t planned = 0;
+    bson::format const fmt{.resource = &resource, .planned_size = &planned};
+    auto const size = webcpp::codecs::encoded_size(fmt, value);
+    BOOST_TEST(size > 0u);
+    BOOST_TEST_EQ(planned, 0u);
+    BOOST_TEST_EQ(resource.calls, 0u);
+
+    auto const out = webcpp::codecs::encode(fmt, value);
+    BOOST_TEST(out && out->size() == size);
+    BOOST_TEST_EQ(planned, size);
+    BOOST_TEST(resource.calls > 0u);
+}
+
 void plan_resource() {
     counting_resource resource;
     auto const value = make_bundle();
@@ -379,6 +428,8 @@ int main() {
     failures();
     changed_source();
     planned_size();
+    complete_output_resource();
+    sizing_resource();
     plan_resource();
     throwing();
     return boost::report_errors();
