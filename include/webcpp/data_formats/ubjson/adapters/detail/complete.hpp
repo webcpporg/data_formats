@@ -138,7 +138,8 @@ public:
                     return text(marker::high_precision, std::string_view(digits.data(), n));
                 }
             }
-            auto const v = static_cast<std::int64_t>(value);
+            // Promote signed bytes as integers so negative values keep their sign.
+            auto const v = static_cast<std::int64_t>(+value);
             return scalar(minimal_integer_marker(v), static_cast<std::uint64_t>(v));
         } else if constexpr (float_leaf<T>) {
             return floating(value);

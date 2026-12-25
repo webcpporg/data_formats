@@ -159,6 +159,7 @@ void boundaries() {
     };
     check(std::array<std::uint64_t, 4>{255, 256, INT64_MAX, UINT64_MAX});
     check(std::string("\xf0\x9f\x98\x80"));
+    check(std::array<signed char, 7>{-128, -33, -32, -1, 0, 1, 127});
     for (auto const length : {0u, 255u, 256u, 32767u, 32768u}) {
         check(std::vector<std::byte>(length, std::byte{0xff}));
     }

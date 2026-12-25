@@ -220,6 +220,7 @@ void boundaries() {
         auto const n = codec::encode(fmt, value, expected);
         BOOST_TEST(n && *n == expected.size() && expected == *encoded);
     };
+    check(std::array<signed char, 7>{-128, -33, -32, -1, 0, 1, 127});
     for (auto const length : {0u, 31u, 32u, 255u, 256u, 65535u, 65536u}) {
         check(std::string(length, 'x'));
         check(std::vector<std::byte>(length, std::byte{0xff}));

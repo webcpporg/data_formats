@@ -20,9 +20,8 @@
 * Improved CBOR encoding of complete text and byte strings while preserving diagnostics and checked output.
 * Improved exact CBOR encoding for general and deterministic profiles by preparing record keys at compile time and checking key workspace without copying names.
 * Fixed CSV output to deferred sinks so later fields cannot overwrite earlier numbers or Booleans.
-* Reduced temporary storage for typed CSV headers and Bencode record keys during complete Wire writes.
-* Improved MessagePack and UBJSON encoding by writing complete Wire values directly into measured output buffers.
-* Reduced BSON encoding work by patching document lengths directly in measured buffers.
+* Improved typed CSV and Bencode writes by avoiding temporary storage for known record names.
+* Improved complete MessagePack, UBJSON and BSON writes into measured buffers, including in-place BSON length updates.
 // end::unreleased[]
 
 [#data_formats-changelog-0-1-0]

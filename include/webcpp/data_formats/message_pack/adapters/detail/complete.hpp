@@ -112,7 +112,8 @@ public:
         if constexpr (std::same_as<T, bool>) {
             return scalar(value ? format::bool_true : format::bool_false, 0);
         } else if constexpr (integer_leaf<T>) {
-            auto const bits = static_cast<std::uint64_t>(value);
+            // Promote signed bytes as integers so negative values keep their sign.
+            auto const bits = static_cast<std::uint64_t>(+value);
             return scalar(message_pack::detail::minimal_integer(value < 0, bits), bits);
         } else if constexpr (std::same_as<T, float>) {
             return scalar(format::float32, std::bit_cast<std::uint32_t>(value));
