@@ -173,51 +173,49 @@ Each pair of encoders produced identical bytes. Both decoders reconstructed
 the original values. The comparison uses jsoncons 1.10.0, which has no
 equivalent Bencode conversion.
 
-On this input WebCPP encoded CBOR and CSV faster and decoded CSV faster.
-jsoncons took less time for the other conversions. In particular, decoding
-CBOR took about four times as long with WebCPP. Peak heap requests were
-smaller with WebCPP for every row, by only 54 to 160 bytes for decoding.
+On this input WebCPP encoded all five formats faster and decoded CSV faster.
+jsoncons decoded all four binary formats faster. The widest gap was in
+CBOR decoding. Peak heap requests were smaller with WebCPP in every row,
+by only 54 to 160 bytes for decoding.
 
 .With exceptions
 [cols="2,1,>2,>2,>2,>2",options="header"]
 |===
 |Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
-|CBOR |Encode |16.14 |44.41 |36,027 |86,112
-|CBOR |Decode |289.35 |72.25 |49,152 |49,312
-|MessagePack |Encode |181.20 |61.13 |36,405 |98,400
-|MessagePack |Decode |95.42 |65.41 |49,152 |49,280
-|BSON |Encode |256.43 |137.99 |63,033 |163,968
-|BSON |Decode |128.96 |97.12 |49,152 |49,312
-|UBJSON |Encode |173.92 |73.63 |43,629 |98,400
-|UBJSON |Decode |151.22 |72.82 |49,152 |49,280
-|CSV |Encode |131.45 |205.58 |29,042 |205,296
-|CSV |Decode |112.55 |189.26 |49,210 |49,264
+|MessagePack |Encode |20.48 |61.54 |36,029 |98,400
+|MessagePack |Decode |95.99 |68.67 |49,152 |49,280
+|UBJSON |Encode |26.75 |73.35 |43,253 |98,400
+|UBJSON |Decode |150.49 |71.58 |49,152 |49,280
+|BSON |Encode |87.53 |138.23 |50,369 |163,968
+|BSON |Decode |130.85 |98.55 |49,152 |49,312
+|CSV |Encode |108.15 |203.35 |28,984 |205,296
+|CSV |Decode |114.58 |188.89 |49,210 |49,264
+|CBOR |Encode |16.26 |45.38 |36,027 |86,112
+|CBOR |Decode |292.97 |72.74 |49,152 |49,312
 |===
 
 .Without exceptions
 [cols="2,1,>2,>2,>2,>2",options="header"]
 |===
 |Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
-|CBOR |Encode |16.22 |43.39 |36,027 |86,112
-|CBOR |Decode |267.69 |71.66 |49,152 |49,312
-|MessagePack |Encode |179.61 |61.66 |36,405 |98,400
-|MessagePack |Decode |94.01 |63.72 |49,152 |49,280
-|BSON |Encode |252.56 |136.78 |63,033 |163,968
-|BSON |Decode |126.83 |93.73 |49,152 |49,312
-|UBJSON |Encode |170.75 |72.77 |43,629 |98,400
-|UBJSON |Decode |151.35 |70.71 |49,152 |49,280
-|CSV |Encode |132.24 |178.51 |29,042 |205,296
-|CSV |Decode |113.15 |186.82 |49,210 |49,264
+|MessagePack |Encode |20.80 |61.31 |36,029 |98,400
+|MessagePack |Decode |96.76 |64.62 |49,152 |49,280
+|UBJSON |Encode |26.42 |74.05 |43,253 |98,400
+|UBJSON |Decode |153.04 |72.27 |49,152 |49,280
+|BSON |Encode |85.75 |137.37 |50,369 |163,968
+|BSON |Decode |129.94 |97.49 |49,152 |49,312
+|CSV |Encode |108.92 |180.87 |28,984 |205,296
+|CSV |Decode |115.87 |191.01 |49,210 |49,264
+|CBOR |Encode |16.42 |43.65 |36,027 |86,112
+|CBOR |Decode |271.63 |71.31 |49,152 |49,312
 |===
 
-For the 36,027-byte CBOR result, exact encoding requested one allocation
-of 36,027 bytes. jsoncons made 19 requests with 86,112 bytes live at peak.
-Reusing a vector changes the comparison. With 65,536 bytes reserved on
-both sides before timing, clearing the vector and using
-`codecs::tokens::append_to` took 16.20 µs with exceptions. Clearing and
-encoding with jsoncons took 44.89 µs. The additional peak requests were
-0 and 144 bytes respectively. The one-pass `codecs::tokens::reuse` path
-also needed no additional allocation and took 46.60 µs on this input.
+Each WebCPP encoder made one allocation for its fresh result. For the
+36,027-byte CBOR result, that request was exactly 36,027 bytes. The
+jsoncons encoder made 19 requests with 86,112 bytes live at peak.
+A caller that already owns a buffer can instead choose a CBOR output
+token such as `codecs::tokens::append_to`. Reusing capacity changes the
+work being measured, so these tables cover fresh results only.
 
 These are medians of six rounds on a shared Apple silicon Mac on
 2026-12-25. Both libraries used Apple Clang 21, {cpp}23 and `-O3` in the
