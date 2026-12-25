@@ -11,6 +11,7 @@
 #include <array>
 #include <boost/config.hpp>
 #include <boost/core/lightweight_test.hpp>
+#include <boost/describe.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <webcpp/data_formats/bencode/codecs.hpp>
 #include <webcpp/data_formats/bencode/encoder.hpp>
 #include <webcpp/data_formats/bencode/sink.hpp>
 #include <webcpp/data_formats/bencode/views.hpp>
@@ -206,6 +208,23 @@ void measure_fixed(F operation) {
     BOOST_TEST_EQ(meter.requests, 0U);
 }
 
+struct point {
+    std::int32_t y{};
+    std::int32_t x{};
+};
+BOOST_DESCRIBE_STRUCT(point, (), (y, x))
+
+void schema_keys() {
+    point const input{.y = 2, .x = 1};
+    constexpr std::string_view expected = "d1:xi1e1:yi2ee";
+    std::array<std::uint8_t, expected.size()> target{};
+    measure_fixed([&] {
+        auto const result = webcpp::codecs::encode(be::format(), input, std::span(target));
+        return result && *result == expected.size() &&
+               be::as_text(std::as_bytes(std::span(target))) == expected;
+    });
+}
+
 void fixed_storage() {
     auto const wire = be::as_bytes("d1:ad1:bi-7ee1:cl0:ee");
     std::array<be::views::index_record, 8> slots{};
@@ -313,6 +332,7 @@ int main() {
     controls(std::align_val_t{64});
     controls(std::align_val_t{64}, std::nothrow);
     fixed_storage();
+    schema_keys();
 
     // A payload spelling a signed decimal remains a byte string.
     auto text = be::views::parse_view(be::as_bytes("3:-42"));

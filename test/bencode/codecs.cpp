@@ -13,8 +13,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,6 +41,93 @@ static_assert(codecs::encodable<std::array<file, 2>, be::format>);
 static_assert(!codecs::decodable<std::array<file, 2>, be::format>);
 static_assert(!codecs::encodable<bool, be::format>);
 static_assert(!codecs::decodable<double, be::format>);
+
+// A non-suspending pass acquires the range end once, even for a record sequence.
+struct counted_files {
+    std::array<file, 2> items{{{.name = "a", .length = 1}, {.name = "b", .length = 2}}};
+    std::size_t& ends;
+
+    [[nodiscard]] auto begin() const { return items.begin(); }
+
+    [[nodiscard]] auto end() const {
+        ++ends;
+        return items.end();
+    }
+
+    [[nodiscard]] auto size() const { return items.size(); }
+};
+
+void complete_range() {
+    be::format const fmt;
+    std::size_t ends{};
+    counted_files const source{.ends = ends};
+    constexpr auto expected = "ld6:lengthi1e4:name1:aed6:lengthi2e4:name1:bee"sv;
+    BOOST_TEST_EQ(codecs::encoded_size(fmt, source), expected.size());
+    BOOST_TEST_EQ(ends, 1U);
+    ends = 0;
+    auto const text = codecs::encode(fmt, source);
+    BOOST_TEST(text && be::as_text(std::as_bytes(std::span(*text))) == expected);
+    BOOST_TEST_EQ(ends, 2U);
+}
+
+namespace application {
+struct redirected {
+    std::uint64_t number{};
+};
+BOOST_DESCRIBE_STRUCT(redirected, (), (number))
+
+// Even when an ADL cursor returns the built-in cursor type, its source can differ.
+auto bencode_cursor(redirected const& /*unused*/) {
+    static constexpr redirected alternate{42};
+    return be::bencode_cursor(alternate);
+}
+}  // namespace application
+
+void custom_cursor() {
+    be::format const fmt;
+    application::redirected const input{1};
+    constexpr auto expected = "d6:numberi42ee"sv;
+    BOOST_TEST_EQ(codecs::encoded_size(fmt, input), expected.size());
+    auto const data = codecs::encode(fmt, input);
+    BOOST_TEST(data && be::as_text(std::as_bytes(std::span(*data))) == expected);
+}
+
+struct catalog {
+    std::map<std::string, std::int32_t> ids;
+    std::int32_t tail{};
+};
+BOOST_DESCRIBE_STRUCT(catalog, (), (ids, tail))
+
+void nested_keys() {
+    catalog const value{.ids = {{"b", 2}, {"az", 1}}, .tail = 3};
+    be::format fmt;
+    fmt.limits.max_key_bytes = 5;  // ids + az
+    auto const result = codecs::encode(fmt, value);
+    BOOST_TEST(result && be::as_text(std::as_bytes(std::span(*result))) ==
+                             "d3:idsd2:azi1e1:bi2ee4:taili3ee"sv);
+    fmt.limits.max_key_bytes = 4;
+    auto const limited = codecs::encode(fmt, value);
+    BOOST_TEST(!limited && limited.error() == codecs::error::input_too_long);
+    std::map<std::string, file> const inverse{
+        {"x", {.name = "a", .length = 1}},
+        {"y", {.name = "b", .length = 2}},
+    };
+    fmt.limits.max_key_bytes = 7;  // x + length
+    auto const both = codecs::encode(fmt, inverse);
+    BOOST_TEST(both && be::as_text(std::as_bytes(std::span(*both))) ==
+                           "d1:xd6:lengthi1e4:name1:ae1:yd6:lengthi2e4:name1:bee"sv);
+    fmt.limits.max_key_bytes = 6;
+    BOOST_TEST_EQ(codecs::encoded_size(fmt, inverse), (std::numeric_limits<std::size_t>::max)());
+}
+
+void unmeasured_span() {
+    // An unmeasured write can stop partway through a payload.
+    std::array<std::uint8_t, 4> prefix{};
+    using codec = codecs::value_codec<be::format, std::string>;
+    auto const short_write = codec::encode(be::format(), "abcd", prefix);
+    BOOST_TEST(!short_write && short_write.error() == codecs::error::output_too_small);
+    BOOST_TEST(be::as_text(std::as_bytes(std::span(prefix))) == "4:ab"sv);
+}
 
 void round_trip() {
     be::format const fmt;
@@ -137,6 +226,10 @@ void errors() {
 }  // namespace
 
 int main() {
+    complete_range();
+    custom_cursor();
+    nested_keys();
+    unmeasured_span();
     round_trip();
     errors();
     return boost::report_errors();

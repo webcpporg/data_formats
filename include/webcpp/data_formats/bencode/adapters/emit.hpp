@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace webcpp::data_formats::bencode {
@@ -25,12 +26,15 @@ namespace adapters::detail {
 
     Every Wire operation maps to exactly one encoder operation, so a
     traversal step still submits one encoder operation. Records and maps
-    are dictionaries, sequences are lists. Keys and maps use unsigned byte
-    order; the encoder checks the order again.
+    are dictionaries, sequences are lists. A complete write uses the fixed
+    schema order for records. The encoder checks all dynamic keys.
     @tparam Encoder A Bencode encoder over any sink.
 */
 template <class Encoder>
 struct wire_writer {
+    /** Use the same fixed permutation for complete and resumable writes. */
+    using static_record_names = std::integral_constant<wire::key_order, wire::key_order::bytewise>;
+
     /** Encoder borrowed for one step. */
     Encoder& out;
 
@@ -39,6 +43,13 @@ struct wire_writer {
 
     /** Write a record key. */
     result<void> field(std::string_view name) { return out.key(name); }
+
+    /** Submit the resolved name of a statically selected member. */
+    template <class Layout, std::size_t Index>
+    result<void> static_field() {
+        static_assert(Layout::unique);
+        return out.write_key(as_bytes(Layout::declared[Index]), true);
+    }
 
     /** Close a described record. */
     result<void> end_record() { return out.end_object(); }
@@ -67,9 +78,6 @@ struct wire_writer {
             return out.bytes(as_bytes(value));
         }
     }
-
-    /** Bencode dictionaries are in unsigned byte order. */
-    static constexpr wire::key_order record_order() noexcept { return wire::key_order::bytewise; }
 
     /** Sort dynamic keys as unsigned bytes. */
     static bool map_key_less(std::string const& a, std::string const& b) noexcept {

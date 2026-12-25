@@ -258,6 +258,9 @@ include::{examples}/bencode/codecs.expected[]
 ----
 
 The encoder measures the exact size before writing into a supplied span.
+Wire visits ordinary sources directly in both passes and resolves the byte
+order of record names at compile time. Application overloads of
+`bencode_cursor` still control their own traversal.
 A short span is left unchanged. The measure and write passes require a
 repeatable, stable source. When an output budget would be exceeded,
 `encoded_size` returns `SIZE_MAX` and Codecs reports `input_too_long`.

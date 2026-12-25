@@ -30,6 +30,11 @@ namespace webcpp::data_formats::bencode {
 /** Incremental serializer bound to a cursor over a borrowed source. */
 class serializer;
 
+namespace adapters::detail {
+template <class Encoder>
+struct wire_writer;
+}  // namespace adapters::detail
+
 namespace detail {
 /** Suspends a pull cursor after one complete encoder operation. */
 struct pull_sink {
@@ -61,10 +66,13 @@ template <class Sink, std::size_t Capacity = 64>
     requires(byte_sink_for<Sink> || std::same_as<Sink, detail::pull_sink>)
 class encoder {
     friend class serializer;
+    template <class Encoder>
+    friend struct adapters::detail::wire_writer;
 
     struct frame {
         bool object{};
         bool awaiting_value{};
+        bool schema_keys{};
         std::size_t count{};
         std::size_t key_start{};
     };
@@ -117,11 +125,17 @@ class encoder {
         return {};
     }
 
-    result<void> retain(byte_view key, std::size_t start) {
+    result<void> retain(byte_view key, std::size_t start, bool schema) {
         if (key.size() > packet_.bounds.max_key_bytes - start) {
             return packet_.reject(errc::size_limit_exceeded);
         }
         auto const required = start + key.size();
+        // A fixed permutation needs no previous key. Nested maps still inherit
+        // the same logical prefix and key budget as in the pull serializer.
+        if (schema) {
+            used_ = required;
+            return {};
+        }
         auto keys = storage();
         if (required > keys.size()) {
             auto const grown = grow(required);
@@ -186,7 +200,7 @@ class encoder {
         if (depth_ >= Capacity) {
             return packet_.reject(errc::workspace_exhausted);
         }
-        frames_[depth_++] = {object, false, 0, used_};
+        frames_[depth_++] = {.object = object, .key_start = used_};
         return deliver(packet_.marker(object ? 'd' : 'l'));
     }
 
@@ -268,7 +282,10 @@ public:
      @param input Key payload without a length prefix.
      @return Success if the key was accepted, or a diagnostic.
     */
-    [[nodiscard]] result<void> key(byte_view input) {
+    [[nodiscard]] result<void> key(byte_view input) { return write_key(input, false); }
+
+private:
+    result<void> write_key(byte_view input, bool schema) {
         if (packet_.failure()) {
             return *packet_.failure();
         }
@@ -283,7 +300,12 @@ public:
         if (!prepared) {
             return prepared.error();
         }
-        if (parent.count != 0) {
+        // A dictionary consists entirely of schema keys or entirely of dynamic
+        // keys. Never read storage skipped by an earlier schema submission.
+        if (parent.count != 0 && parent.schema_keys != schema) {
+            return packet_.reject(errc::invalid_state);
+        }
+        if (!schema && parent.count != 0) {
             auto const previous = storage().subspan(parent.key_start, used_ - parent.key_start);
             if (!byte_less{}(previous, input)) {
                 return packet_.reject(byte_less{}(input, previous)
@@ -291,14 +313,16 @@ public:
                                           : errc::duplicate_dictionary_key);
             }
         }
-        auto const saved = retain(input, parent.key_start);
+        auto const saved = retain(input, parent.key_start, schema);
         if (!saved) {
             return saved.error();
         }
+        parent.schema_keys = schema;
         parent.awaiting_value = true;
         return deliver({});
     }
 
+public:
     /** Accepts the raw octets of a sized character sequence as a key.
      @param input Key characters including any embedded zeroes.
      @return Success if the key was accepted, or a diagnostic.

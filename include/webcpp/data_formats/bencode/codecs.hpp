@@ -12,6 +12,7 @@
 #include <webcpp/codecs.hpp>
 #include <webcpp/data_formats/bencode/adapters/parser_for.hpp>
 #include <webcpp/data_formats/bencode/serializer.hpp>
+#include <webcpp/wire/output.hpp>
 
 #include <concepts>
 #include <cstdint>
@@ -35,6 +36,18 @@ struct format {
 };
 
 namespace adapters::detail {
+namespace adl {
+/** Hide the automatic overload during lookup of application cursors.
+
+    A custom cursor can use the automatic cursor type with a different source.
+*/
+void bencode_cursor() = delete;
+
+/** Whether the application supplies a cursor by argument-dependent lookup. */
+template <class T>
+concept custom_cursor = requires(T const& x) { bencode_cursor(x); };
+}  // namespace adl
+
 // Use the same unqualified call as serializer::reset. An ADL overload for
 // an otherwise described record must also control the exact size calculation.
 /** Serializable type whose cursor also accepts a counting writer. */
@@ -72,11 +85,34 @@ struct value_codec<data_formats::bencode::format, T> {
     static constexpr output_kind output = output_kind::bytes;
 
 private:
-    // Drive the same descriptor cursor into a counting sink. The encoder
-    // checks limits and key order without copying or reading payload bytes.
+    // The automatic traversal needs no suspended state or erased callback.
+    static constexpr bool direct = data_formats::bencode::adapters::detail::source<T> &&
+                                   !data_formats::bencode::adapters::detail::adl::custom_cursor<T>;
+
+    template <class Sink>
+    static result<std::size_t> write(data_formats::bencode::format const& fmt, T const& x,
+                                     Sink& sink) {
+        namespace be = data_formats::bencode;
+        be::encoder writer(sink, be::serialize_options{fmt.limits});
+        be::adapters::detail::wire_writer<decltype(writer)> out{writer};
+        if (wire::write_direct<be::adapters::detail::wire_binding>(x, out) && writer.done()) {
+            return writer.bytes_written();
+        }
+        // All refusals are sticky in the native encoder.
+        auto const status = writer.finish();
+        if (!status && status.error().code == be::errc::insufficient_buffer) {
+            return error::output_too_small;
+        }
+        return be::make_error_code(status ? be::errc::invalid_state : status.error().code);
+    }
+
+    // Count through the same encoder as the complete write.
     [[nodiscard]] static result<std::size_t> measure(data_formats::bencode::format const& fmt,
                                                      T const& x) {
         data_formats::bencode::count_sink count;
+        if constexpr (direct) {
+            return write(fmt, x, count);
+        }
         data_formats::bencode::encoder writer(count,
                                               data_formats::bencode::serialize_options{fmt.limits});
         // countable admits a cursor whose call operator is not const: a custom cursor may
@@ -118,7 +154,7 @@ public:
         return 0;
     }
 
-    /** Write directly into the span preflighted by Codecs.
+    /** Write into a span without assuming a previous size check.
         @param fmt Bencode wire budgets.
         @param x Stable application source.
         @param out Output storage disjoint from the source.
@@ -145,6 +181,20 @@ public:
             return error::output_too_small;
         }
         return bytes.size();
+    }
+
+    /** Write an automatically mapped root after a successful exact count.
+        @param fmt Unchanged Bencode wire budgets.
+        @param x Stable source used for sizing.
+        @param out Disjoint storage for the exact nonzero byte count.
+        @return The written count or a Bencode or Codecs error.
+    */
+    [[nodiscard]] static result<std::size_t> encode_preflighted(
+        data_formats::bencode::format const& fmt, T const& x, std::span<std::uint8_t> out)
+        requires direct
+    {
+        data_formats::bencode::span_sink sink(std::as_writable_bytes(out));
+        return write(fmt, x, sink);
     }
 
     /** Read a complete value directly into existing storage.
