@@ -153,13 +153,14 @@ class compact_output {
             }
             frames_[depth_++] = 0;
             return true;
+        } else {
+            auto const marker = static_cast<std::uint8_t>(major == 4 ? 0x9f : 0xbf);
+            if (!(size ? head(major, *size) : put(std::array{marker}))) {
+                return false;
+            }
+            frames_[depth_++] = !size;
+            return true;
         }
-        auto const marker = static_cast<std::uint8_t>(major == 4 ? 0x9f : 0xbf);
-        if (!(size ? head(major, *size) : put(std::array{marker}))) {
-            return false;
-        }
-        frames_[depth_++] = !size;
-        return true;
     }
 
 public:
@@ -192,8 +193,9 @@ public:
         if constexpr (Ordered) {
             held_ -= frames_[depth_];
             return true;
+        } else {
+            return !frames_[depth_] || put(std::array<std::uint8_t, 1>{0xff});
         }
-        return !frames_[depth_] || put(std::array<std::uint8_t, 1>{0xff});
     }
 
     /** Emit one schema key known to be valid at compile time. */
@@ -261,8 +263,9 @@ public:
             capturing_ = false;
             finish_key(held_ - start);
             return true;
+        } else {
+            return leaf(key);
         }
-        return leaf(key);
     }
 
     /** Keep the single Wire binding for all scalar types. */
@@ -312,8 +315,9 @@ std::optional<std::size_t> compact_root(T const& source, encode_options const& o
     if (!wire::write_direct<wire_binding>(source, writer)) {
         if constexpr (!Writing) {
             return writer.refusal();
+        } else {
+            return std::nullopt;
         }
-        return std::nullopt;
     }
     return budget - writer.left();
 }

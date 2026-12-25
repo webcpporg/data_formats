@@ -502,25 +502,26 @@ class basic_encoder {
                 return written.error();
             }
             return close_string(major);
+        } else {
+            // Built-in sinks cannot suspend or throw. Avoid a transient frame.
+            const auto opened = open_head(major, bytes.size(), false);
+            if (!opened) {
+                return opened.error();
+            }
+            tags_ = 0;
+            detail::utf8_state utf8;
+            if (major == 3 && utf8.push_span(bytes) != bytes.size()) {
+                return poison(error(errc::invalid_utf8, error_stage::text));
+            }
+            const auto emitted = emit(bytes, true);
+            if (!emitted) {
+                return emitted.error();
+            }
+            if (!utf8.complete()) {
+                return poison(error(errc::invalid_utf8, error_stage::text));
+            }
+            return complete_item();
         }
-        // Built-in sinks cannot suspend or throw. Avoid a transient frame.
-        const auto opened = open_head(major, bytes.size(), false);
-        if (!opened) {
-            return opened.error();
-        }
-        tags_ = 0;
-        detail::utf8_state utf8;
-        if (major == 3 && utf8.push_span(bytes) != bytes.size()) {
-            return poison(error(errc::invalid_utf8, error_stage::text));
-        }
-        const auto emitted = emit(bytes, true);
-        if (!emitted) {
-            return emitted.error();
-        }
-        if (!utf8.complete()) {
-            return poison(error(errc::invalid_utf8, error_stage::text));
-        }
-        return complete_item();
     }
 
     /** Validates and emits one payload part without buffering the string.

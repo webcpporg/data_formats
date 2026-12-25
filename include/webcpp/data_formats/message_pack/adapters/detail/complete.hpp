@@ -96,8 +96,9 @@ public:
         constexpr auto key = Layout::declared[Index];
         if constexpr (Text == text_policy::opaque) {
             return checked_text(key);
+        } else {
+            return text(key);
         }
-        return text(key);
     }
 
     /** Write a dynamic key using the same rules as a value. */
@@ -142,8 +143,8 @@ std::optional<std::size_t> complete_pass(encode_options const& options, T const&
     if (options.profile != encoding_profile::general) {
         return std::nullopt;
     }
-    using writer = complete_output<Writing, Text>;
-    return writer::template run<output_binding<Text>>(value, writer(options, out));
+    using pass_writer = complete_output<Writing, Text>;
+    return pass_writer::template run<output_binding<Text>>(value, pass_writer(options, out));
 }
 
 }  // namespace webcpp::data_formats::message_pack::adapters::detail

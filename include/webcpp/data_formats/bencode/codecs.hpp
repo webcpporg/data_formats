@@ -112,26 +112,27 @@ private:
         data_formats::bencode::count_sink count;
         if constexpr (direct) {
             return write(fmt, x, count);
-        }
-        data_formats::bencode::encoder writer(count,
-                                              data_formats::bencode::serialize_options{fmt.limits});
-        // countable admits a cursor whose call operator is not const: a custom cursor may
-        // keep its position in its own members.
-        // NOLINTNEXTLINE(misc-const-correctness)
-        auto cursor = data_formats::bencode::adapters::detail::counting_cursor(x);
-        while (!writer.done()) {
-            auto const before = count.bytes_written();
-            auto const r = cursor(writer);
-            if (!r && r.error().code != data_formats::bencode::errc::success) {
-                return data_formats::bencode::make_error_code(r.error().code);
+        } else {
+            data_formats::bencode::encoder writer(
+                count, data_formats::bencode::serialize_options{fmt.limits});
+            // countable admits a cursor whose call operator is not const: a custom cursor may
+            // keep its position in its own members.
+            // NOLINTNEXTLINE(misc-const-correctness)
+            auto cursor = data_formats::bencode::adapters::detail::counting_cursor(x);
+            while (!writer.done()) {
+                auto const before = count.bytes_written();
+                auto const r = cursor(writer);
+                if (!r && r.error().code != data_formats::bencode::errc::success) {
+                    return data_formats::bencode::make_error_code(r.error().code);
+                }
+                // All operations, including an empty byte string, emit a marker.
+                if (!r || count.bytes_written() == before) {
+                    return data_formats::bencode::make_error_code(
+                        data_formats::bencode::errc::invalid_state);
+                }
             }
-            // All operations, including an empty byte string, emit a marker.
-            if (!r || count.bytes_written() == before) {
-                return data_formats::bencode::make_error_code(
-                    data_formats::bencode::errc::invalid_state);
-            }
+            return count.bytes_written();
         }
-        return count.bytes_written();
     }
 
 public:

@@ -159,10 +159,11 @@ template <bool Writing, class T>
 std::optional<std::size_t> complete_pass(encode_options const& options, T const& value,
                                          std::span<std::uint8_t> out = {}) {
     if constexpr (wire::source_for<T, counted_binding>) {
-        using writer = complete_output<Writing>;
-        return writer::template run<counted_binding>(value, writer(options, out));
+        using pass_writer = complete_output<Writing>;
+        return pass_writer::template run<counted_binding>(value, pass_writer(options, out));
+    } else {
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 }  // namespace webcpp::data_formats::ubjson::adapters::detail

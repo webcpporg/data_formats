@@ -103,10 +103,11 @@ public:
         }
         if constexpr (Writing) {
             return std::nullopt;
+        } else {
+            // The parentheses keep windows.h's max macro out.
+            // NOLINTNEXTLINE(readability-redundant-parentheses)
+            return writer.overflow_ ? (std::numeric_limits<std::size_t>::max)() : 0;
         }
-        // The parentheses keep windows.h's max macro out.
-        // NOLINTNEXTLINE(readability-redundant-parentheses)
-        return writer.overflow_ ? (std::numeric_limits<std::size_t>::max)() : 0;
     }
 };
 
