@@ -91,7 +91,9 @@
             "headers": [
                 "include/webcpp/data_formats/message_pack.hpp",
                 "include/webcpp/data_formats/message_pack/*.hpp",
-                "include/webcpp/data_formats/message_pack/*/*.hpp"
+                "include/webcpp/data_formats/message_pack/*/*.hpp",
+                "include/webcpp/data_formats/message_pack/adapters/detail/*.hpp",
+                "include/webcpp/data_formats/detail/sized_output.hpp"
             ],
             "except": [
                 "include/webcpp/data_formats/message_pack/codecs.hpp"
@@ -186,7 +188,9 @@
             "headers": [
                 "include/webcpp/data_formats/ubjson.hpp",
                 "include/webcpp/data_formats/ubjson/*.hpp",
-                "include/webcpp/data_formats/ubjson/*/*.hpp"
+                "include/webcpp/data_formats/ubjson/*/*.hpp",
+                "include/webcpp/data_formats/ubjson/adapters/detail/*.hpp",
+                "include/webcpp/data_formats/detail/sized_output.hpp"
             ],
             "except": [
                 "include/webcpp/data_formats/ubjson/codecs.hpp"

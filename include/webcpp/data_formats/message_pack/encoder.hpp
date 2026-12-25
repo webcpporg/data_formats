@@ -112,6 +112,85 @@ namespace detail {
     return value >= -2147483648LL ? format::int32 : format::int64;
 }
 
+/** Write the header of a string, binary value, extension, array or map. */
+constexpr std::size_t make_head(std::array<std::byte, 6>& head, format f, std::uint64_t size,
+                                std::int8_t type) noexcept {
+    auto const& t = detail::traits(f);
+    auto const n = head_size(f);
+    auto marker = t.marker;
+    if (f == format::fixstr || f == format::fixarray || f == format::fixmap) {
+        marker = static_cast<std::uint8_t>(marker | size);
+    }
+    head[0] = static_cast<std::byte>(marker);
+    if (t.length_bytes != 0u) {
+        detail::store_be(head.data() + 1, size, t.length_bytes);
+    }
+    if (t.kind == kind::ext) {
+        head[n - 1] = static_cast<std::byte>(static_cast<std::uint8_t>(type));
+    }
+    return n;
+}
+
+/** Select the smallest extension format for the payload size. */
+[[nodiscard]] constexpr format minimal_ext(std::uint64_t size) noexcept {
+    switch (size) {
+        case 1: return format::fixext1;
+        case 2: return format::fixext2;
+        case 4: return format::fixext4;
+        case 8: return format::fixext8;
+        case 16: return format::fixext16;
+        default: break;
+    }
+    if (size <= 0xff) {
+        return format::ext8;
+    }
+    return size <= 0xffff ? format::ext16 : format::ext32;
+}
+
+/** Choose the shortest size header allowed by the compatibility policy. */
+[[nodiscard]] constexpr format minimal_sized(kind k, std::uint64_t size,
+                                             bool compatibility) noexcept {
+    switch (k) {
+        case kind::str:
+            if (size <= 31) {
+                return format::fixstr;
+            }
+            if (size <= 0xff && !compatibility) {
+                return format::str8;
+            }
+            return size <= 0xffff ? format::str16 : format::str32;
+        case kind::bin:
+            if (size <= 0xff) {
+                return format::bin8;
+            }
+            return size <= 0xffff ? format::bin16 : format::bin32;
+        case kind::ext: return minimal_ext(size);
+        case kind::array:
+            if (size <= 15) {
+                return format::fixarray;
+            }
+            return size <= 0xffff ? format::array16 : format::array32;
+        default:
+            if (size <= 15) {
+                return format::fixmap;
+            }
+            return size <= 0xffff ? format::map16 : format::map32;
+    }
+}
+
+/** Encode a complete scalar, including integers whose value is in the marker. */
+constexpr std::size_t scalar_head(std::array<std::byte, 9>& head, format f,
+                                  std::uint64_t bits) noexcept {
+    auto const n = head_size(f);
+    if (f == format::positive_fixint || f == format::negative_fixint) {
+        head[0] = static_cast<std::byte>(bits & 0xffu);
+    } else {
+        head[0] = static_cast<std::byte>(detail::traits(f).marker);
+    }
+    detail::store_be(head.data() + 1, bits, n - 1);
+    return n;
+}
+
 }  // namespace detail
 
 /** Write MessagePack through a sink, validating every operation.
@@ -418,13 +497,7 @@ class encoder {
         }
         start_item();
         std::array<std::byte, 9> head{};
-        auto const n = head_size(f);
-        if (f == format::positive_fixint || f == format::negative_fixint) {
-            head[0] = static_cast<std::byte>(bits & 0xffu);
-        } else {
-            head[0] = static_cast<std::byte>(detail::traits(f).marker);
-        }
-        detail::store_be(head.data() + 1, bits, n - 1);
+        auto const n = detail::scalar_head(head, f, bits);
         return emit(byte_view(head.data(), n));
     }
 
@@ -450,29 +523,8 @@ class encoder {
         }
         start_item();
         std::array<std::byte, 9> head{};
-        auto const n = head_size(f);
-        head[0] = static_cast<std::byte>(detail::traits(f).marker);
-        detail::store_be(head.data() + 1, bits, n - 1);
+        auto const n = detail::scalar_head(head, f, bits);
         return emit(byte_view(head.data(), n));
-    }
-
-    // The head of a str, bin, ext, array or map with a declared size.
-    static std::size_t make_head(std::array<std::byte, 6>& head, format f, std::uint64_t size,
-                                 std::int8_t type) noexcept {
-        auto const& t = detail::traits(f);
-        auto const n = head_size(f);
-        auto marker = t.marker;
-        if (f == format::fixstr || f == format::fixarray || f == format::fixmap) {
-            marker = static_cast<std::uint8_t>(marker | size);
-        }
-        head[0] = static_cast<std::byte>(marker);
-        if (t.length_bytes != 0u) {
-            detail::store_be(head.data() + 1, size, t.length_bytes);
-        }
-        if (t.kind == kind::ext) {
-            head[n - 1] = static_cast<std::byte>(static_cast<std::uint8_t>(type));
-        }
-        return n;
     }
 
     // The kind of a str, bin or ext event.
@@ -481,51 +533,6 @@ class encoder {
             return kind::str;
         }
         return k == event_kind::bin ? kind::bin : kind::ext;
-    }
-
-    // The smallest format of an ext of the size given.
-    [[nodiscard]] static format minimal_ext(std::uint64_t size) noexcept {
-        switch (size) {
-            case 1: return format::fixext1;
-            case 2: return format::fixext2;
-            case 4: return format::fixext4;
-            case 8: return format::fixext8;
-            case 16: return format::fixext16;
-            default: break;
-        }
-        if (size <= 0xff) {
-            return format::ext8;
-        }
-        return size <= 0xffff ? format::ext16 : format::ext32;
-    }
-
-    [[nodiscard]] format minimal_sized(kind k, std::uint64_t size) const noexcept {
-        switch (k) {
-            case kind::str:
-                if (size <= 31) {
-                    return format::fixstr;
-                }
-                if (size <= 0xff && !options_.compatibility) {
-                    return format::str8;
-                }
-                return size <= 0xffff ? format::str16 : format::str32;
-            case kind::bin:
-                if (size <= 0xff) {
-                    return format::bin8;
-                }
-                return size <= 0xffff ? format::bin16 : format::bin32;
-            case kind::ext: return minimal_ext(size);
-            case kind::array:
-                if (size <= 15) {
-                    return format::fixarray;
-                }
-                return size <= 0xffff ? format::array16 : format::array32;
-            default:
-                if (size <= 15) {
-                    return format::fixmap;
-                }
-                return size <= 0xffff ? format::map16 : format::map32;
-        }
     }
 
     // Check a requested format for a sized value; errc::success when it is usable.
@@ -547,7 +554,7 @@ class encoder {
         if (options_.compatibility && f == format::str8) {
             return errc::invalid_width;
         }
-        if (deterministic() && f != minimal_sized(k, size)) {
+        if (deterministic() && f != detail::minimal_sized(k, size, options_.compatibility)) {
             return errc::invalid_width;
         }
         return errc::success;
@@ -637,7 +644,7 @@ class encoder {
         }
         start_item();
         std::array<std::byte, 6> head{};
-        auto const n = make_head(head, f, size, type);
+        auto const n = detail::make_head(head, f, size, type);
         if (k == kind::array || k == kind::map) {
             return open_container(k, size, byte_view(head.data(), n));
         }
@@ -666,7 +673,8 @@ class encoder {
         if (size > 0xffffffffULL) {
             return reject(errc::length_overflow);
         }
-        return put_sized(k, minimal_sized(k, size), size, type, payload, whole, borrow);
+        return put_sized(k, detail::minimal_sized(k, size, options_.compatibility), size, type,
+                         payload, whole, borrow);
     }
 
     status close(bool map) {
@@ -917,10 +925,10 @@ public:
         if (auto const why = admissible(); why != errc::success) {
             return reject(why);
         }
-        auto const f = minimal_sized(kind::ext, data.size());
+        auto const f = detail::minimal_sized(kind::ext, data.size(), options_.compatibility);
         start_item();
         std::array<std::byte, 6> head{};
-        auto const n = make_head(head, f, data.size(), timestamp_type);
+        auto const n = detail::make_head(head, f, data.size(), timestamp_type);
         return emit(byte_view(head.data(), n), data);
     }
 

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <forward_list>
 #include <limits>
 #include <span>
 #include <string>
@@ -121,11 +122,65 @@ void failures() {
     BOOST_TEST(!deep && deep.error() == ub::errc::depth_limit_exceeded);
 }
 
+// An unsized range needs its closing byte even when the output fits exactly.
+void complete_output() {
+    using records = std::forward_list<file_entry>;
+    using codec = codecs::value_codec<ub::format, records>;
+    records const data{{.name = std::string(256, 'x'), .size = 65536}, {.name = "", .size = 0}};
+    ub::format const fmt;
+    auto const n = codecs::encoded_size(fmt, data);
+    std::vector<std::uint8_t> expected(n);
+    auto const count = codec::encode(fmt, data, expected);
+    BOOST_TEST(count && *count == n);
+    BOOST_TEST(!expected.empty() && expected.back() == 0x5d);
+
+    std::vector<std::uint8_t> out(n + 2, 0xcc);
+    auto const written =
+        codec::encode_preflighted(fmt, data, std::span<std::uint8_t>(out).subspan(1, n));
+    BOOST_TEST(written && *written == n);
+    BOOST_TEST(out.front() == 0xcc && out.back() == 0xcc);
+    BOOST_TEST(std::equal(expected.begin(), expected.end(), out.begin() + 1));
+    auto const owned = codecs::encode(fmt, data);
+    BOOST_TEST(owned && *owned == expected);
+}
+
+// Compare sized output to the pull serializer, including the marker policies.
+void boundaries() {
+    ub::format fmt;
+    auto const check = [&]<class T>(T const& value) {
+        using codec = codecs::value_codec<ub::format, T>;
+        auto const encoded = codecs::encode(fmt, value);
+        if (!BOOST_TEST(encoded.has_value())) {
+            return;
+        }
+        std::vector<std::uint8_t> expected(encoded->size());
+        auto const n = codec::encode(fmt, value, expected);
+        BOOST_TEST(n && *n == expected.size() && expected == *encoded);
+    };
+    check(std::array<std::uint64_t, 4>{255, 256, INT64_MAX, UINT64_MAX});
+    check(std::string("\xf0\x9f\x98\x80"));
+    for (auto const length : {0u, 255u, 256u, 32767u, 32768u}) {
+        check(std::vector<std::byte>(length, std::byte{0xff}));
+    }
+    auto const infinity = std::numeric_limits<double>::infinity();
+    auto const rejected = codecs::encode(fmt, infinity);
+    BOOST_TEST(!rejected && rejected.error() == ub::errc::unsupported_value);
+    fmt.output.non_finite = ub::non_finite::preserve;
+    check(infinity);
+    fmt.output.non_finite = ub::non_finite::null;
+    check(infinity);
+    fmt.output.max_depth = 0;
+    auto const binary = codecs::encode(fmt, std::vector<std::byte>{});
+    BOOST_TEST(!binary && binary.error() == ub::errc::depth_limit_exceeded);
+}
+
 }  // namespace
 
 int main() {
     round_trip();
     exact_outputs();
+    complete_output();
+    boundaries();
     failures();
     BOOST_TEST(test::support_ok());
     return boost::report_errors();

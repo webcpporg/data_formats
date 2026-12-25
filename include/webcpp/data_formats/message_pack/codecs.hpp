@@ -12,6 +12,7 @@
 #include <webcpp/data_formats/message_pack/config.hpp>
 
 #include <webcpp/data_formats/message_pack/adapters/binding.hpp>
+#include <webcpp/data_formats/message_pack/adapters/detail/complete.hpp>
 #include <webcpp/data_formats/message_pack/adapters/parser_for.hpp>
 #include <webcpp/data_formats/message_pack/encoder.hpp>
 #include <webcpp/data_formats/message_pack/error.hpp>
@@ -21,6 +22,7 @@
 
 #include <webcpp/codecs.hpp>
 
+#include <webcpp/wire/error.hpp>
 #include <webcpp/wire/project.hpp>
 
 #include <array>
@@ -88,8 +90,8 @@ namespace webcpp::codecs {
 
 /** Convert a Wire source or destination through its MessagePack mapping.
 
-    encoded_size counts with an encoder over a counting sink. The pull
-    serializer writes into the span Codecs preflighted. The decoder
+    Sizing and writing into the preflighted span use the same direct
+    traversal. The pull serializer handles unmeasured spans. The decoder
     parses the single root directly into a fresh value without an index,
     with the format's budgets and mapping policy, so trailing bytes fail.
     A destination may be insertable without knowing its size. Only
@@ -117,6 +119,10 @@ struct value_codec<data_formats::message_pack::formats::basic_message_pack_t<Tex
     static std::size_t encoded_size(format_type const& fmt, T const& value)
         requires data_formats::message_pack::adapters::wire_source<T, Text>
     {
+        if (auto const n = data_formats::message_pack::adapters::detail::complete_pass<false, Text>(
+                fmt.writing, value)) {
+            return *n;
+        }
         auto const n =
             data_formats::message_pack::adapters::detail::count_value<Text>(fmt.writing, value);
         if (n) {
@@ -170,6 +176,36 @@ struct value_codec<data_formats::message_pack::formats::basic_message_pack_t<Tex
             }
         }
         return bytes.size();
+    }
+
+    /** Write the same root directly after Codecs has checked its exact size.
+        @param fmt Unchanged format and options.
+        @param value Stable source used for sizing.
+        @param out Disjoint storage for the exact nonzero byte count.
+        @return Bytes written, or the first encoding error.
+    */
+    [[nodiscard]] static result<std::size_t> encode_preflighted(format_type const& fmt,
+                                                                T const& value,
+                                                                std::span<std::uint8_t> out)
+        requires data_formats::message_pack::adapters::wire_source<T, Text>
+    {
+        namespace mp = data_formats::message_pack;
+        if (auto const n =
+                mp::adapters::detail::complete_pass<true, Text>(fmt.writing, value, out)) {
+            return *n;
+        }
+        mp::span_sink sink(std::as_writable_bytes(out));
+        mp::encoder writer(sink, fmt.writing);
+        if (auto const written = mp::adapters::write<Text>(writer, value); !written) {
+            if (written.error() == wire::errc::insufficient_buffer) {
+                return error::output_too_small;
+            }
+            return written.error();
+        }
+        if (auto const complete = writer.finish(); !complete) {
+            return complete.error();
+        }
+        return writer.bytes_written();
     }
 
     /** Read a complete value directly into existing storage.

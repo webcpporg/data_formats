@@ -158,8 +158,11 @@ one-character `S`. No-op bytes are dropped.
 
 `webcpp/data_formats/ubjson/codecs.hpp`, with the target `/webcpp/data_formats//ubjson_codecs`,
 specializes `webcpp::codecs::value_codec` for `ubjson::format`. A counting
-pass sizes the output exactly; the serializer writes it into the span;
-`decode<T>` builds a fresh value. Both decoding operations reject trailing
+pass sizes the output exactly. For a source with known container sizes,
+Wire writes each count and the contents directly into the checked span.
+For an unsized range, such as a `std::forward_list`, the native encoder
+also writes the closing marker. Use the pull serializer to read the bytes
+in parts. The `decode<T>` operation builds a fresh value. Both decoding operations reject trailing
 bytes other than no-ops and report mapping errors.
 
 [source,cpp]

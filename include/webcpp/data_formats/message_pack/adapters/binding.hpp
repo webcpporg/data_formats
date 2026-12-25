@@ -389,13 +389,7 @@ template <integer_leaf K>
                                : static_cast<std::uint64_t>(key);
     auto const f = message_pack::detail::minimal_integer(negative, bits);
     encoded_key k{};
-    k.head_size = head_size(f);
-    if (f == format::positive_fixint || f == format::negative_fixint) {
-        k.head[0] = static_cast<std::byte>(bits & 0xffu);
-    } else {
-        k.head[0] = static_cast<std::byte>(message_pack::detail::traits(f).marker);
-    }
-    message_pack::detail::store_be(k.head.data() + 1, bits, k.head_size - 1);
+    k.head_size = message_pack::detail::scalar_head(k.head, f, bits);
     return k;
 }
 
@@ -566,8 +560,8 @@ using typed_reader = wire::typed_reader<T, detail::basic_binding<Text>>;
 
 /** Write one application value as a complete MessagePack root.
 
-    The traversal submits one encoder operation per step and never builds
-    a document. Records keep declaration order, or the encoded order under
+    Wire submits each operation directly to the encoder without saving a
+    continuation. Records keep declaration order, or the encoded order under
     the deterministic profile; maps follow iteration, or the encoded order
     under the deterministic profile. On failure the encoder keeps the first
     error. Under the utf8 policy a record name that is not well-formed
@@ -581,14 +575,10 @@ using typed_reader = wire::typed_reader<T, detail::basic_binding<Text>>;
 */
 template <text_policy Text = text_policy::utf8, class Sink, wire_source<Text> T>
 [[nodiscard]] boost::system::result<void> write(encoder<Sink>& encoder, T const& source) {
-    wire::output_traversal<T, detail::output_binding<Text>> traversal(source);
     detail::wire_writer<message_pack::encoder<Sink>, Text> writer{encoder};
-    do {
-        auto status = traversal(writer);
-        if (!status) {
-            return status;
-        }
-    } while (!traversal.done());
+    if (!wire::write_direct<detail::output_binding<Text>>(source, writer)) {
+        return encoder.error();
+    }
     return {};
 }
 

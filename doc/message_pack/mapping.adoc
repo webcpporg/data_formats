@@ -143,9 +143,12 @@ iteration order of an unordered map. Integer keys sort by encoding too:
 `formats::basic_message_pack_t<Text>`. `formats::message_pack` is the format
 with default options; its members `reading`, `writing` and `mapping` select
 the reader budgets, the encoder options and the policy for unknown keys.
-`encoded_size` counts with an encoder over a counting sink, `encode` writes
-through the pull serializer into the span Codecs preflighted, and `decode`
-parses exactly one root and rejects trailing bytes.
+For a complete value, `encoded_size` measures the exact size and `encode`
+writes directly into the checked span. The general profile uses the
+declared order of record fields. The deterministic profile uses the native
+encoder to check key order and the key budget. The pull serializer retains
+its position between reads. The `decode` operation parses exactly one root
+and rejects trailing bytes.
 
 [source,cpp]
 ----

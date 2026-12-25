@@ -10,6 +10,7 @@
 #include <webcpp/data_formats/ubjson/config.hpp>
 
 #include <webcpp/data_formats/ubjson/adapters/binding.hpp>
+#include <webcpp/data_formats/ubjson/adapters/detail/complete.hpp>
 #include <webcpp/data_formats/ubjson/adapters/parser_for.hpp>
 #include <webcpp/data_formats/ubjson/encoder.hpp>
 #include <webcpp/data_formats/ubjson/options.hpp>
@@ -18,6 +19,7 @@
 
 #include <webcpp/codecs.hpp>
 
+#include <webcpp/wire/error.hpp>
 #include <webcpp/wire/output.hpp>
 
 #include <boost/system/error_code.hpp>
@@ -48,28 +50,31 @@ struct format {
 
 namespace adapters::detail {
 
-/** Count the exact encoding of a value with a counting encoder.
-
-    The same traversal and writer as the serializer run over a count_sink,
-    so every check (UTF-8, budgets, non-finite values) happens without
-    copying payload.
+/** Count or write a complete root without a suspended traversal.
     @tparam T Source type.
+    @tparam Sink Counting or bounded byte sink.
     @param fmt Output options.
     @param value Stable source.
-    @return The size, or the encoder's first failure.
+    @param sink Destination for the encoder.
+    @return The exact byte count, or the encoder's first failure.
 */
+template <source T, byte_sink Sink>
+boost::system::result<std::size_t> write_root(format const& fmt, T const& value, Sink sink) {
+    encoder<Sink> out(sink, fmt.output);
+    wire_writer<encoder<Sink>> writer{out};
+    if (!wire::write_direct<wire_binding>(value, writer)) {
+        return out.error();
+    }
+    if (!out.done()) {
+        return make_error_code(errc::invalid_state);
+    }
+    return out.bytes_written();
+}
+
+/** Measure a root with the same checks as a complete write. */
 template <source T>
 boost::system::result<std::size_t> count_encoding(format const& fmt, T const& value) {
-    encoder<count_sink> out(count_sink{}, fmt.output);
-    wire::output_traversal<T, wire_binding> traversal(value);
-    wire_writer<encoder<count_sink>> writer{out};
-    do {
-        auto const step = traversal(writer);
-        if (!step) {
-            return step.error();
-        }
-    } while (!traversal.done());
-    return out.bytes_written();
+    return write_root(fmt, value, count_sink{});
 }
 
 }  // namespace adapters::detail
@@ -80,9 +85,9 @@ namespace webcpp::codecs {
 
 /** Convert a scalar, described record, sequence or map through UBJSON.
 
-    encoded_size counts with the serializer's traversal over a counting
-    sink; encode writes with the serializer into the preflighted span;
-    decode parses exactly one root directly into a fresh value without
+    Sizing and writing into a preflighted span use the same direct traversal.
+    The pull serializer handles unmeasured spans. The decoder parses
+    exactly one root directly into a fresh value without
     building an index and rejects trailing bytes. The source must stay
     unchanged between sizing and writing and be disjoint from the output.
     Allocator and application exceptions propagate.
@@ -101,6 +106,10 @@ struct value_codec<data_formats::ubjson::format, T> {
         on any other failure.
     */
     static std::size_t encoded_size(data_formats::ubjson::format const& fmt, T const& x) {
+        if (auto const n =
+                data_formats::ubjson::adapters::detail::complete_pass<false>(fmt.output, x)) {
+            return *n;
+        }
         auto const n = data_formats::ubjson::adapters::detail::count_encoding(fmt, x);
         if (n) {
             return *n;
@@ -150,6 +159,29 @@ struct value_codec<data_formats::ubjson::format, T> {
             }
         }
         return bytes.size();
+    }
+
+    /** Write a stable source directly after Codecs has checked its exact size.
+        @param fmt Unchanged format and options.
+        @param x Same source used for sizing.
+        @param out Disjoint storage for the exact nonzero byte count.
+        @return Bytes written, or the first encoding error.
+    */
+    [[nodiscard]] static result<std::size_t> encode_preflighted(
+        data_formats::ubjson::format const& fmt, T const& x, std::span<std::uint8_t> out) {
+        namespace ub = data_formats::ubjson;
+        if (auto const n = ub::adapters::detail::complete_pass<true>(fmt.output, x, out)) {
+            return *n;
+        }
+        auto const written =
+            ub::adapters::detail::write_root(fmt, x, ub::span_sink(std::as_writable_bytes(out)));
+        if (!written) {
+            if (written.error() == wire::errc::insufficient_buffer) {
+                return error::output_too_small;
+            }
+            return written.error();
+        }
+        return *written;
     }
 
     /** Read a complete value directly into existing storage.

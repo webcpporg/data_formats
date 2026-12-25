@@ -177,11 +177,72 @@ void refusals() {
     }
 }
 
+// A complete write bypasses the pull serializer. Check the same values through both paths.
+void complete_output() {
+    using codec = codecs::value_codec<formats::message_pack_t, manifest>;
+    manifest const data{
+        .files = {{.name = std::string(72, 'x'), .size = 65536}},
+        .tags = {{"a", "value"}, {"longer", "other"}},
+    };
+    for (auto const profile :
+         {mp::encoding_profile::general, mp::encoding_profile::deterministic}) {
+        for (auto const compatibility : {false, true}) {
+            formats::message_pack_t fmt{};
+            fmt.writing.profile = profile;
+            fmt.writing.compatibility = compatibility;
+            auto const n = codecs::encoded_size(fmt, data);
+            std::vector<std::uint8_t> expected(n);
+            auto const count = codec::encode(fmt, data, expected);
+            BOOST_TEST(count && *count == n);
+
+            std::vector<std::uint8_t> out(n + 2, 0xcc);
+            auto const written =
+                codec::encode_preflighted(fmt, data, std::span<std::uint8_t>(out).subspan(1, n));
+            BOOST_TEST(written && *written == n);
+            BOOST_TEST(out.front() == 0xcc && out.back() == 0xcc);
+            BOOST_TEST(std::equal(expected.begin(), expected.end(), out.begin() + 1));
+            auto const owned = codecs::encode(fmt, data);
+            BOOST_TEST(owned && *owned == expected);
+        }
+    }
+}
+
+// Compare the complete path to the pull serializer at each change of header width.
+void boundaries() {
+    formats::message_pack_t fmt{};
+    auto const check = [&]<class T>(T const& value) {
+        using codec = codecs::value_codec<formats::message_pack_t, T>;
+        auto const encoded = codecs::encode(fmt, value);
+        if (!BOOST_TEST(encoded.has_value())) {
+            return;
+        }
+        std::vector<std::uint8_t> expected(encoded->size());
+        auto const n = codec::encode(fmt, value, expected);
+        BOOST_TEST(n && *n == expected.size() && expected == *encoded);
+    };
+    for (auto const length : {0u, 31u, 32u, 255u, 256u, 65535u, 65536u}) {
+        check(std::string(length, 'x'));
+        check(std::vector<std::byte>(length, std::byte{0xff}));
+    }
+    check(mp::timestamp{.seconds = 1});
+    check(mp::timestamp{.seconds = 1, .nanoseconds = 2});
+    check(mp::timestamp{.seconds = -1, .nanoseconds = 2});
+    auto const invalid = codecs::encode(fmt, mp::timestamp{.nanoseconds = 1000000000});
+    BOOST_TEST(!invalid && invalid.error() == mp::errc::invalid_timestamp);
+
+    formats::basic_message_pack_t<mp::text_policy::opaque> opaque{};
+    opaque.writing.validate_utf8 = true;
+    auto const bad = codecs::encode(opaque, std::string("\xff"));
+    BOOST_TEST(!bad && bad.error() == mp::errc::invalid_utf8);
+}
+
 }  // namespace
 
 int main() {
     round_trip();
     exact_outputs();
+    complete_output();
+    boundaries();
     refusals();
     return boost::report_errors();
 }
