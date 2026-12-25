@@ -70,6 +70,49 @@ inline float_bits preferred_float(float_bits value) noexcept {
     return {.width = float_width::binary64, .bits = wide};
 }
 
+/** Reports whether the runtime limits of an encoding fit the fixed capacities.
+
+    Every writer asks this before its first byte: the encoder, which reports
+    invalid_options, and a writer that leaves such options to the encoder.
+    @tparam Traits Fixed storage and diagnostic capacities.
+    @param options Runtime profile and limits.
+    @return True when the depth limit and the tag limit are within the traits.
+*/
+template <class Traits>
+[[nodiscard]] constexpr bool supported_limits(encode_options const& options) noexcept {
+    return options.max_depth.value_or(Traits::max_depth) <= Traits::max_depth &&
+           options.max_tags_per_item.value_or(Traits::max_tags_per_item) <=
+               Traits::max_tags_per_item;
+}
+
+/** The largest number of open arrays and maps of an encoding.
+    @tparam Traits Fixed storage and diagnostic capacities.
+    @param options Runtime limits.
+    @return The requested depth, or the capacity of the traits when none is requested.
+*/
+template <class Traits>
+[[nodiscard]] constexpr std::size_t depth_limit(encode_options const& options) noexcept {
+    return options.max_depth.value_or(Traits::max_depth);
+}
+
+/** Reports whether the key workspace has room for one more span of an open key.
+
+    Under a deterministic profile every open map that captures the key keeps
+    its own copy, beside the keys still held for a comparison, so the span has
+    to fit once per capturing map into the bytes that are free. With a
+    workspace of 8 bytes of which 3 are held, a span of 2 bytes fits two
+    capturing maps and a span of 3 bytes does not.
+    @param size Bytes of the span.
+    @param capacity Bytes of the workspace.
+    @param held Bytes of every key the workspace holds, at most the capacity.
+    @param captures Maps that capture the span, at least one.
+    @return True when the span fits.
+*/
+[[nodiscard]] constexpr bool key_fits(std::size_t size, std::size_t capacity, std::size_t held,
+                                      std::size_t captures = 1) noexcept {
+    return size <= (capacity - held) / captures;
+}
+
 /** Orders complete preferred key encodings under the explicitly selected RFC profile. */
 template <class Left, class Right>
 inline int compare_keys(Left const& left, Right const& right, encoding_profile profile) noexcept {

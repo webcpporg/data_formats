@@ -10,6 +10,7 @@
 #include <webcpp/data_formats/cbor/config.hpp>
 
 #include <webcpp/data_formats/cbor/adapters/wire/binding.hpp>
+#include <webcpp/data_formats/cbor/adapters/wire/detail/compact.hpp>
 #include <webcpp/data_formats/cbor/adapters/wire/detail/complete.hpp>
 #include <webcpp/data_formats/cbor/adapters/wire/handler.hpp>
 #include <webcpp/data_formats/cbor/codecs.hpp>
@@ -145,6 +146,10 @@ struct value_codec<Format, T> {
         @return The size, SIZE_MAX for a size refusal, or zero for another failure.
     */
     static std::size_t encoded_size(Format const& format, T const& value) {
+        if (auto const result =
+                data_formats::cbor::adapters::detail::compact_pass<false>(format, value)) {
+            return *result;
+        }
         auto const size = data_formats::cbor::adapters::detail::count_wire_value(format, value);
         if (size) {
             return *size;
@@ -189,6 +194,10 @@ struct value_codec<Format, T> {
     static result<std::size_t> encode_preflighted(Format const& format, T const& value,
                                                   std::span<std::uint8_t> output_buffer) {
         using traits = Format::traits_type;
+        if (auto const size = data_formats::cbor::adapters::detail::compact_pass<true>(
+                format, value, output_buffer)) {
+            return *size;
+        }
         auto const written = data_formats::cbor::adapters::detail::write_root(
             format, value, data_formats::cbor::basic_span_sink<traits>{output_buffer});
         if (!written) {

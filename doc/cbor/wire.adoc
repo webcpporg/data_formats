@@ -57,17 +57,23 @@ encoding limit. All three use the same profile, validation and byte order.
 A growing result can retain unused capacity. The one-pass policies do not
 apply to secret conversions or replace a user-defined value codec.
 
-For complete, general-profile output, the Wire schema supplies the boundaries
-and validates static field names at compile time. The writer checks dynamic
-text and keys, runtime limits and declared lengths. Deterministic output
-uses the normal encoder with key capture. A pull serializer or a user sink
-also retains its full streaming state.
+Exact encoding counts the root without writing any output, then fills
+the result. Both passes check runtime text, range lengths and limits.
+The schema supplies validated record names. Their encoded bytes and
+their order are available at compile time. General encoding leaves the
+deterministic key workspace untouched.
 
-Exact sizing in the general profile counts preferred argument widths,
-payloads and indefinite markers without constructing encoded headers.
-The counter validates UTF-8 and the same bounds in the same order as a
-write. Size calculation does not publish a diagnostic. Static field
-names have already passed UTF-8 validation in the schema.
+For deterministic output, RFC 8949 section 4.2.1 compares encoded keys
+byte by byte. The text key `z` starts with `61` and precedes `aa`, which
+starts with `62`. The length-first profile agrees for text keys. For
+integers the two orders can differ. The core profile places `24`
+(`18 18`) before `-1` (`20`). The length-first profile places `-1` first.
+
+The exact path checks the space for adjacent keys and any enclosing map
+keys even when it can compare them without copying. A dynamic map that
+needs sorting can also require one pointer per entry on each pass.
+One-pass deterministic appends and streaming output keep the encoder's
+key capture. A size query leaves the diagnostic collector unchanged.
 
 The decoder knows the complete input size. Invalid read settings take precedence.
 If the span exceeds `reading.max_input_bytes`, both decoders report `size_limit`

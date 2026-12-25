@@ -167,40 +167,65 @@ that state can crash even in a program using Boost.System alone.
 [#data_formats-comparison]
 === Compare typed conversions
 
-In this sample, jsoncons 1.10.0 took less time for the four binary
-formats in the table. WebCPP took less time for CSV and requested
-fewer peak bytes in all ten cases. For decoding, the memory difference
-was only 54 to 160 bytes.
+Both libraries produced fresh, typed results from the same 1,024 file records.
+The binary formats included 16 tags. CSV used a header and CRLF line endings.
+Each pair of encoders produced identical bytes. Both decoders reconstructed
+the original values. The comparison uses jsoncons 1.10.0, which has no
+equivalent Bencode conversion.
 
-Both libraries produced fresh results from the same 1,024 file records.
-The binary formats also included 16 tags. CSV used a header and CRLF
-line endings. Bencode had no equivalent comparison.
+On this input WebCPP encoded CBOR and CSV faster and decoded CSV faster.
+jsoncons took less time for the other conversions. In particular, decoding
+CBOR took about four times as long with WebCPP. Peak heap requests were
+smaller with WebCPP for every row, by only 54 to 160 bytes for decoding.
 
+.With exceptions
 [cols="2,1,>2,>2,>2,>2",options="header"]
 |===
 |Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
-|CBOR |Encode |1,147.3 |58.4 |36,155 |86,112
-|CBOR |Decode |431.0 |90.8 |49,152 |49,312
-|MessagePack |Encode |280.3 |92.2 |36,525 |98,400
-|MessagePack |Decode |144.1 |100.5 |49,152 |49,280
-|BSON |Encode |393.8 |199.2 |63,025 |163,968
-|BSON |Decode |194.0 |148.4 |49,152 |49,312
-|UBJSON |Encode |282.7 |110.8 |43,749 |98,400
-|UBJSON |Decode |186.3 |101.8 |49,152 |49,280
-|CSV |Encode |211.9 |261.8 |29,042 |205,296
-|CSV |Decode |161.6 |279.8 |49,210 |49,264
+|CBOR |Encode |16.14 |44.41 |36,027 |86,112
+|CBOR |Decode |289.35 |72.25 |49,152 |49,312
+|MessagePack |Encode |181.20 |61.13 |36,405 |98,400
+|MessagePack |Decode |95.42 |65.41 |49,152 |49,280
+|BSON |Encode |256.43 |137.99 |63,033 |163,968
+|BSON |Decode |128.96 |97.12 |49,152 |49,312
+|UBJSON |Encode |173.92 |73.63 |43,629 |98,400
+|UBJSON |Decode |151.22 |72.82 |49,152 |49,280
+|CSV |Encode |131.45 |205.58 |29,042 |205,296
+|CSV |Decode |112.55 |189.26 |49,210 |49,264
 |===
 
-A separate MessagePack comparison used msgpack-c. Encoding took
-278.0 µs with WebCPP and 18.3 µs with msgpack-c. Decoding took
-142.6 µs and 102.1 µs respectively. Their allocation counters
-measure different resources, so these times have no paired memory result.
+.Without exceptions
+[cols="2,1,>2,>2,>2,>2",options="header"]
+|===
+|Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
+|CBOR |Encode |16.22 |43.39 |36,027 |86,112
+|CBOR |Decode |267.69 |71.66 |49,152 |49,312
+|MessagePack |Encode |179.61 |61.66 |36,405 |98,400
+|MessagePack |Decode |94.01 |63.72 |49,152 |49,280
+|BSON |Encode |252.56 |136.78 |63,033 |163,968
+|BSON |Decode |126.83 |93.73 |49,152 |49,312
+|UBJSON |Encode |170.75 |72.77 |43,629 |98,400
+|UBJSON |Decode |151.35 |70.71 |49,152 |49,280
+|CSV |Encode |132.24 |178.51 |29,042 |205,296
+|CSV |Decode |113.15 |186.82 |49,210 |49,264
+|===
 
-These medians cover five rounds on a shared Apple silicon Mac with
-Apple Clang 21 and exceptions enabled (WebCPP revision 25, 2026-12-22).
-Time covers one complete operation. Separate runs counted peak live
-bytes requested through global `operator new`. Process memory and
-allocator overhead are outside this count.
+For the 36,027-byte CBOR result, exact encoding requested one allocation
+of 36,027 bytes. jsoncons made 19 requests with 86,112 bytes live at peak.
+Reusing a vector changes the comparison. With 65,536 bytes reserved on
+both sides before timing, clearing the vector and using
+`codecs::tokens::append_to` took 16.20 µs with exceptions. Clearing and
+encoding with jsoncons took 44.89 µs. The additional peak requests were
+0 and 144 bytes respectively. The one-pass `codecs::tokens::reuse` path
+also needed no additional allocation and took 46.60 µs on this input.
+
+These are medians of six rounds on a shared Apple silicon Mac on
+2026-12-25. Both libraries used Apple Clang 21, C++23 and `-O3` in the
+same executable for each exception setting. Each round used the median
+of 31 batches, normalized to one operation. Two separate runs counted
+peak live bytes requested through global `operator new`. The counts
+exclude allocator overhead, stack storage and pre-existing buffers.
+Other inputs, machines and workloads can give different results.
 
 [#data_formats-recipes]
 == Practical examples

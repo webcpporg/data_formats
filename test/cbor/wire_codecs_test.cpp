@@ -37,6 +37,13 @@ using wire_test::hex;
 
 namespace {
 namespace local {
+/** RFC 8949 section 4.2.1 orders text keys by encoded bytes, so z precedes aa. */
+struct ordered_record {
+    double aa{};
+    std::string z;
+};
+BOOST_DESCRIBE_STRUCT(ordered_record, (), (aa, z))
+
 /** A described type that also has a value_traits codec, which wins. */
 struct both {
     std::uint64_t value{};
@@ -143,6 +150,50 @@ void direct_writes_match_incremental_failures() {
             }
         }
     }
+}
+
+// An adapter can supply the deterministic key arena lazily.
+struct observed_format {
+    using context_type = cbor::format::context_type;
+    using traits_type = cbor::format::traits_type;
+    using diagnostic_type = cbor::format::diagnostic_type;
+    using format_identity = cbor::format::format_identity;
+    static constexpr auto name = cbor::format::name;
+
+    cbor::format base;
+    mutable std::size_t requests{};
+
+    [[nodiscard]] auto const& get_context() const noexcept { return base.get_context(); }
+
+    [[nodiscard]] auto const& read_settings() const noexcept { return base.read_settings(); }
+
+    [[nodiscard]] auto const& validation_settings() const noexcept {
+        return base.validation_settings();
+    }
+
+    [[nodiscard]] auto const& encode_settings() const noexcept { return base.encode_settings(); }
+
+    void begin_operation() const noexcept { base.begin_operation(); }
+
+    void report(diagnostic_type const& error) const noexcept { base.report(error); }
+
+    [[nodiscard]] cbor::encoding_workspace key_workspace() const {
+        ++requests;
+        return base.key_workspace();
+    }
+};
+
+void general_skips_workspace() {
+    observed_format format;
+    auto const value = wire_test::sample_manifest();
+    BOOST_TEST(codecs::encoded_size(format, value) > 0u);
+    BOOST_TEST(codecs::encode(format, value).has_value());
+    BOOST_TEST_EQ(format.requests, 0u);
+    std::array<std::uint8_t, 256> keys{};
+    format.base.encoding.profile = cbor::encoding_profile::rfc8949_core_deterministic;
+    format.base.workspace.key_bytes = cbor::writable_bytes(keys);
+    BOOST_TEST(codecs::encode(format, value).has_value());
+    BOOST_TEST(format.requests > 0u);
 }
 
 void reuse_preserves_prefix() {
@@ -466,6 +517,72 @@ void located_encode_diagnostics() {
     BOOST_TEST(collector.has_value() && collector->stage == cbor::error_stage::text);
 }
 
+// Literal encodings catch errors shared by the counting and writing paths.
+void static_keys_and_limits() {
+    local::ordered_record const value{.aa = -0.0, .z = std::string("a\0b", 3)};
+    auto const ordinary = codecs::encode(cbor::format(), value);
+    BOOST_TEST(ordinary &&
+               *ordinary == hex("a2 62 61 61 fb 80 00 00 00 00 00 00 00 61 7a 63 61 00 62"));
+    auto const expected = hex("a2 61 7a 63 61 00 62 62 61 61 f9 80 00");
+    using native = codecs::value_codec<cbor::format, local::ordered_record>;
+    for (auto const profile : {
+             cbor::encoding_profile::rfc8949_core_deterministic,
+             cbor::encoding_profile::rfc8949_length_first,
+         }) {
+        std::array<std::uint8_t, 5> keys{};
+        cbor::format format;
+        format.encoding.profile = profile;
+        format.workspace.key_bytes = keys;
+        auto const bytes = codecs::encode(format, value);
+        BOOST_TEST(bytes && *bytes == expected);
+        BOOST_TEST_EQ(codecs::encoded_size(format, value), expected.size());
+        auto const encoded_float = codecs::encode(format, 1000000.5);
+        BOOST_TEST(encoded_float && *encoded_float == hex("fa 49 74 24 08"));
+        std::array<std::uint8_t, 13> output{};
+        output.fill(0x5a);
+        auto const original = output;
+        auto const short_span =
+            native::encode(format, value, cbor::writable_bytes(output).first(12));
+        BOOST_TEST(!short_span && short_span.error() == cbor::errc::output_too_small);
+        BOOST_TEST(output == original);
+        // The current and preceding encoded keys need five simultaneous bytes.
+        format.workspace.key_bytes = cbor::writable_bytes(keys).first(4);
+        BOOST_TEST_EQ(codecs::encoded_size(format, value), 0U);
+        auto const refused = native::encode(format, value, output);
+        BOOST_TEST(!refused && refused.error() == cbor::errc::workspace_too_small);
+        BOOST_TEST(output == original);
+    }
+}
+
+// Integer keys distinguish the two RFC 8949 profiles. The outer key stays
+// live while the nested map compares its first and second keys.
+void dynamic_keys_and_limits() {
+    std::map<std::int64_t, int> const items{{24, 1}, {-1, 2}};
+    std::map<std::string, std::map<std::int64_t, int>> const nested{{"x", items}};
+    for (auto const profile : {
+             cbor::encoding_profile::rfc8949_core_deterministic,
+             cbor::encoding_profile::rfc8949_length_first,
+         }) {
+        auto const core = profile == cbor::encoding_profile::rfc8949_core_deterministic;
+        auto const check = [profile](auto const& value, std::size_t capacity,
+                                     auto const& expected) {
+            std::array<std::uint8_t, 5> keys{};
+            cbor::format format;
+            format.encoding.profile = profile;
+            format.workspace.key_bytes = cbor::writable_bytes(keys).first(capacity);
+            BOOST_TEST_EQ(codecs::encoded_size(format, value), expected.size());
+            auto const bytes = codecs::encode(format, value);
+            BOOST_TEST(bytes && *bytes == expected);
+            format.workspace.key_bytes = cbor::writable_bytes(keys).first(capacity - 1);
+            BOOST_TEST_EQ(codecs::encoded_size(format, value), 0U);
+            auto const refused = codecs::encode(format, value);
+            BOOST_TEST(!refused && refused.error() == cbor::errc::workspace_too_small);
+        };
+        check(items, 3, hex(core ? "a2 18 18 01 20 02" : "a2 20 02 18 18 01"));
+        check(nested, 5, hex(core ? "a1 61 78 a2 18 18 01 20 02" : "a1 61 78 a2 20 02 18 18 01"));
+    }
+}
+
 void output_capacity_and_sizes() {
     model::file_entry const entry{.name = "demo", .size = 42};
     std::array<std::uint8_t, 4> small{};
@@ -624,6 +741,7 @@ void checked_and_direct_writes_preserve_refusals() {
 int main() {
     checked_and_direct_writes_preserve_refusals();
     direct_writes_match_incremental_failures();
+    general_skips_workspace();
     reuse_preserves_prefix();
     owning_strategies_agree();
     complete_limits();
@@ -633,6 +751,8 @@ int main() {
     tagged_values_are_refused();
     malformed_record_keys();
     located_encode_diagnostics();
+    static_keys_and_limits();
+    dynamic_keys_and_limits();
     output_capacity_and_sizes();
     validation_policy();
     direct_input_budget();

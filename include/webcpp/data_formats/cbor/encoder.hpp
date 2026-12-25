@@ -8,6 +8,7 @@
 #define WEBCPP_DATA_FORMATS_CBOR_ENCODER_HPP
 
 #include <webcpp/data_formats/cbor/config.hpp>
+#include <webcpp/data_formats/cbor/detail/head.hpp>
 
 #include <webcpp/data_formats/cbor/detail/profile.hpp>
 #include <webcpp/data_formats/cbor/detail/utf8.hpp>
@@ -24,20 +25,6 @@ namespace webcpp::data_formats::cbor {
 
 namespace detail {
 
-/** Preferred length in bytes of a CBOR head with an unsigned argument. */
-constexpr std::size_t head_size(std::uint64_t value) noexcept {
-    if (value < 24) {
-        return 1;
-    }
-    if (value <= 0xff) {
-        return 2;
-    }
-    if (value <= 0xffff) {
-        return 3;
-    }
-    return value <= 0xffffffffULL ? 5 : 9;
-}
-
 /** A CBOR head shared by the streaming encoder, complete writes and key comparison. */
 struct encoded_head {
     /** Initial byte followed by the big-endian payload. */
@@ -45,46 +32,21 @@ struct encoded_head {
     /** Used prefix including the initial byte. */
     std::size_t size{};
 
-    /** Fill the bytes following the initial byte. */
-    void payload(std::uint64_t value) noexcept {
-        for (std::size_t i = size - 1; i != 0; --i) {
-            bytes[i] = static_cast<std::uint8_t>(value);
-            value >>= 8U;
-        }
+    /** Store one preferred head from the shared layout definitions. */
+    template <std::size_t N>
+    void store(std::array<std::uint8_t, N> const& b) noexcept {
+        size = N;
+        std::memcpy(bytes.data(), b.data(), N);
     }
 
-    /** Encode the shortest unsigned argument for this major type. */
-    encoded_head(std::uint8_t major, std::uint64_t value) noexcept : size(head_size(value)) {
-        const auto base = static_cast<unsigned>(major) << 5U;
-        if (size == 1) {
-            bytes[0] = static_cast<std::uint8_t>(base | value);
-            return;
-        }
-        unsigned additional = 27;
-        if (size == 2) {
-            additional = 24;
-        } else if (size == 3) {
-            additional = 25;
-        } else if (size == 5) {
-            additional = 26;
-        }
-        bytes[0] = static_cast<std::uint8_t>(base | additional);
-        payload(value);
+    /** Encode a preferred integer argument. */
+    encoded_head(std::uint8_t major, std::uint64_t value) noexcept {
+        with_head(major, value, [this](auto const& b) { store(b); });
     }
 
-    /** Preserve the selected floating width and bit pattern. */
+    /** Encode raw floating-point bits of the specified width. */
     explicit encoded_head(float_bits value) noexcept {
-        if (value.width == float_width::binary16) {
-            size = 3;
-            bytes[0] = 0xf9;
-        } else if (value.width == float_width::binary32) {
-            size = 5;
-            bytes[0] = 0xfa;
-        } else {
-            size = 9;
-            bytes[0] = 0xfb;
-        }
-        payload(value.bits);
+        with_float(value, [this](auto const& b) { store(b); });
     }
 
     /** Borrow the exact encoded prefix. */
@@ -220,9 +182,7 @@ class basic_encoder {
         if (failure_) {
             return *failure_;
         }
-        if (options_.max_depth.value_or(Traits::max_depth) > Traits::max_depth ||
-            options_.max_tags_per_item.value_or(Traits::max_tags_per_item) >
-                Traits::max_tags_per_item) {
+        if (!detail::supported_limits<Traits>(options_)) {
             return poison(error(errc::invalid_options, error_stage::resource));
         }
         return {};
@@ -346,7 +306,7 @@ class basic_encoder {
             }
         }
         if (captures != 0 &&
-            bytes.size() > (workspace_.key_bytes.size() - arena_used_) / captures) {
+            !detail::key_fits(bytes.size(), workspace_.key_bytes.size(), arena_used_, captures)) {
             return poison(error(errc::workspace_too_small, error_stage::resource));
         }
         const auto result = [&] {
@@ -429,7 +389,7 @@ class basic_encoder {
         if (!allowed) {
             return allowed.error();
         }
-        if ((major >= 4 && depth_ >= options_.max_depth.value_or(Traits::max_depth)) ||
+        if ((major >= 4 && depth_ >= detail::depth_limit<Traits>(options_)) ||
             stack_size_ == stack_.size()) {
             return poison(error(errc::depth_limit, error_stage::resource));
         }

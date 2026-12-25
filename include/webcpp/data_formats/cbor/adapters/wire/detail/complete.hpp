@@ -195,21 +195,20 @@ class complete_encoder {
 public:
     /** Bind a private sink to one root. */
     complete_encoder(Sink& sink, encode_options const& options)
-        : sink_(sink),
-          options_(options),
-          max_depth_(options.max_depth.value_or(Traits::max_depth)) {}
+        : sink_(sink), options_(options), max_depth_(cbor::detail::depth_limit<Traits>(options)) {}
 
     /** Run the shared typed mapping once. */
     template <wire_source T>
     basic_result<std::size_t, Traits> encode(T const& source) {
-        if (max_depth_ > Traits::max_depth ||
-            options_.max_tags_per_item.value_or(Traits::max_tags_per_item) >
-                Traits::max_tags_per_item) {
+        if (!cbor::detail::supported_limits<Traits>(options_)) {
             return cbor::detail::failure<Traits>(errc::invalid_options, error_stage::resource);
         }
         wire_writer<complete_encoder, bool> writer{*this};
         if (!wire::write_direct<wire_binding>(source, writer)) {
-            return failure_.value();
+            if (failure_) {
+                return *failure_;
+            }
+            return cbor::detail::failure<Traits>(errc::invalid_state, error_stage::output);
         }
         return written_;
     }
