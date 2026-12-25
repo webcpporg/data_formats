@@ -220,7 +220,7 @@ encoding with jsoncons took 44.89 µs. The additional peak requests were
 also needed no additional allocation and took 46.60 µs on this input.
 
 These are medians of six rounds on a shared Apple silicon Mac on
-2026-12-25. Both libraries used Apple Clang 21, C++23 and `-O3` in the
+2026-12-25. Both libraries used Apple Clang 21, {cpp}23 and `-O3` in the
 same executable for each exception setting. Each round used the median
 of 31 batches, normalized to one operation. Two separate runs counted
 peak live bytes requested through global `operator new`. The counts
