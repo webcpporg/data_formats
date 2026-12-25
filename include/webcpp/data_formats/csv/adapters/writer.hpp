@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -36,9 +37,8 @@ namespace webcpp::data_formats::csv::adapters::detail {
 
     `prepare<T>()` binds the compile-time layout of a source type: its shape
     and the resolved column names of its record type, which a header row
-    needs before the first value. The number buffer holds the text of the
-    last converted leaf until the next leaf, so that a borrowing sink can
-    reference it until its bytes are delivered.
+    needs before the first value. The number buffer is scratch storage for
+    one conversion. It never escapes to a borrowing sink.
     @tparam Encoder A csv::encoder, or an lvalue reference to one.
 */
 template <class Encoder>
@@ -106,6 +106,8 @@ struct wire_writer {
 
     /** The borrowed table encoder. */
     E& e;
+    /** A leaf can fail conversion before reaching the encoder. */
+    errc conversion{};
 
     /** Open a record: a one-record table at the root, otherwise a row.
         @param count Number of members.
@@ -190,9 +192,12 @@ struct wire_writer {
     result_type leaf(T const& value) {
         std::string_view text;
         if (auto const c = write_text(value, e.booleans, e.number, text); c != errc::success) {
+            conversion = c;
             return make_error_code(c);
         }
-        return e.out.field(text);
+        // Only a source string remains stable after this operation. The number
+        // buffer is reused and bool spellings can belong to temporary options.
+        return e.out.finish_field(text, std::is_same_v<T, std::string>);
     }
 
     /** Columns follow the declaration order of the record.
@@ -217,8 +222,9 @@ private:
         if (auto r = e.out.begin_row(); !r) {
             return r;
         }
+        auto room = e.out.options().limits.max_header_bytes;
         for (auto const name : e.columns) {
-            if (auto r = e.out.field(name); !r) {
+            if (auto r = e.out.write_field(name, true, &room); !r) {
                 return r;
             }
         }
@@ -243,14 +249,15 @@ boost::system::result<void> write_table(E& e, T const& source) {
         return make_error_code(b);
     }
     e.template prepare<T>();
-    wire::output_traversal<T, wire_binding> traversal(source);
     wire_writer<E> w{e};
-    do {
-        if (auto r = traversal(w); !r) {
-            return r;
-        }
-    } while (!traversal.done());
-    return {};
+    if (wire::write_direct<wire_binding>(source, w)) {
+        return {};
+    }
+    if (w.conversion != errc::success) {
+        return make_error_code(w.conversion);
+    }
+    auto const ec = e.out.error();
+    return ec ? ec : make_error_code(errc::invalid_state);
 }
 
 }  // namespace webcpp::data_formats::csv::adapters::detail
@@ -260,10 +267,10 @@ namespace webcpp::data_formats::csv::adapters {
 /** Write one value as a complete table through an idle encoder.
 
     The encoder's options decide the dialect: with a header the resolved
-    member names come first, in declaration order. The traversal is the
-    shared webcpp::wire::output_traversal; it never builds a document. Field
-    text is lent to a borrowing sink, so keep the source alive and unchanged
-    until the sink delivered it.
+    member names come first, in declaration order. Wire checks their uniqueness
+    at compile time. The complete write uses webcpp::wire::write_direct.
+    Only source strings and schema names are lent to a borrowing sink. Keep
+    the source alive and unchanged until the sink delivered them.
     @tparam Sink The encoder's sink.
     @tparam T Table source.
     @param out Encoder before begin_table.

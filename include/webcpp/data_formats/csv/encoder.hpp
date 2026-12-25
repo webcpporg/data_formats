@@ -36,6 +36,11 @@ namespace adapters {
 template <class Encoder>
 struct event_writer;
 
+namespace detail {
+template <class E>
+struct wire_writer;
+}  // namespace detail
+
 }  // namespace adapters
 
 /** Write one table through a sink, refusing every call the dialect cannot read back.
@@ -73,6 +78,8 @@ template <class Sink>
 class encoder {  // NOLINT(bugprone-exception-escape)
     template <class Encoder>
     friend struct adapters::event_writer;
+    template <class E>
+    friend struct adapters::detail::wire_writer;
 
     using code = boost::system::error_code;
     using result_type = boost::system::result<void>;
@@ -203,7 +210,8 @@ class encoder {  // NOLINT(bugprone-exception-escape)
         return complete ? header_.finish(written_) : errc::success;
     }
 
-    result_type write_field(std::string_view value, bool borrow) {
+    result_type write_field(std::string_view value, bool borrow,
+                            std::uint64_t* schema_room = nullptr) {
         if (auto const e = admit_field(); e != errc::success) {
             return refuse(e);
         }
@@ -223,7 +231,14 @@ class encoder {  // NOLINT(bugprone-exception-escape)
         if (auto const e = budget(raw + (fields_ > 0 ? 1 : 0)); e != errc::success) {
             return refuse(e);
         }
-        if (auto const e = keep_name(value, true); e != errc::success) {
+        // Wire has already proved the schema names unique. Charge each unescaped
+        // name at the usual point, without retaining it for another comparison.
+        if (schema_room != nullptr) {
+            if (value.size() > *schema_room) {
+                return refuse(errc::header_limit_exceeded);
+            }
+            *schema_room -= value.size();
+        } else if (auto const e = keep_name(value, true); e != errc::success) {
             return refuse(e);
         }
         auto const q = std::string_view(&options_.dialect.quote, 1);
@@ -477,7 +492,7 @@ public:
         if (d.ragged == ragged_rows::reject && rows_ > 0 && fields_ != expected_) {
             return refuse(errc::field_count_mismatch);
         }
-        if (header_row() && d.duplicates == duplicate_headers::reject) {
+        if (header_row() && d.duplicates == duplicate_headers::reject && header_.size() != 0) {
             errc e{};
             if (header_.duplicate(e)) {
                 return refuse(errc::duplicate_header);

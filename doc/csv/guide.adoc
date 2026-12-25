@@ -116,9 +116,14 @@ chunking. The parts differ in who drives it and what they keep.
 |`encoder<Sink>` |calls |bytes through a sink |header names
 |`serializer` |a typed source |bytes into caller buffers |one operation's bytes
 |`codecs::encode` |a typed source |a `std::string` |the result
-|`adapters::write` |a typed source |bytes through a caller's encoder |header names
+|`adapters::write` |a typed source |bytes through a caller's encoder |no header storage for statically checked names
 |`adapters::event_writer` |Wire generic events |bytes through an encoder |header names
 |===
+
+For a typed table, Wire visits the rows directly. The encoder still checks
+the header budget when the schema supplies distinct names at compile time.
+A sink that defers output can borrow stable text from the source. It must
+receive its own copy of temporary number and Boolean spellings.
 
 The convenience header `webcpp/data_formats/csv.hpp` includes everything but the Codecs
 integration, `webcpp/data_formats/csv/codecs.hpp`. The recognizer, the parser, the

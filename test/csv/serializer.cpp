@@ -13,6 +13,7 @@
 #include "../support/result.hpp"
 
 #include <webcpp/data_formats/csv.hpp>
+#include <webcpp/wire/sink.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 #include <boost/describe.hpp>
@@ -201,6 +202,31 @@ void failure_persists() {
     BOOST_TEST(!refused && refused.error() == csv::errc::invalid_utf8);
 }
 
+void deferred_fields() {
+    // A borrowing sink may wait until the complete write has returned.
+    webcpp::wire::packet packet;
+    csv::encoder out(webcpp::wire::packet_sink{&packet});
+    std::vector<std::array<std::int32_t, 2>> const rows{{11, 22}, {33, 44}};
+    if (!BOOST_TEST(csv::adapters::write(out, rows))) {
+        return;
+    }
+    std::string text(packet.position(), '#');
+    BOOST_TEST_EQ(packet.copy_into(std::as_writable_bytes(std::span(text))), text.size());
+    BOOST_TEST_EQ(text, "11,22\r\n33,44\r\n");
+
+    out.reset();
+    model::reading const measurement{.station = "a,b", .celsius = 2.5, .valid = true};
+    std::string yes("present");
+    if (!BOOST_TEST(
+            csv::adapters::write(out, measurement, {.true_text = yes, .false_text = "no"}))) {
+        return;
+    }
+    yes.front() = 'x';
+    text.resize(static_cast<std::size_t>(out.bytes_written()));
+    BOOST_TEST_EQ(packet.copy_into(std::as_writable_bytes(std::span(text))), text.size());
+    BOOST_TEST_EQ(text, "\"a,b\",2.5,present\r\n");
+}
+
 void direct_writer() {
     // The same structural writer over a caller's encoder and sink.
     auto const value = sample();
@@ -247,6 +273,7 @@ int main() {
     zero_capacity_and_unbound();
     reuse_and_rebind();
     failure_persists();
+    deferred_fields();
     direct_writer();
 #ifndef WEBCPP_DATA_FORMATS_CSV_NO_EXCEPTIONS
     throwing();

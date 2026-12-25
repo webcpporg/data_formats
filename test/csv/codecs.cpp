@@ -11,12 +11,14 @@
 
 #include <webcpp/data_formats/csv.hpp>
 #include <webcpp/data_formats/csv/codecs.hpp>
+#include <webcpp/wire/sink.hpp>
 
 #include <boost/core/lightweight_test.hpp>
 #include <boost/describe.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory_resource>
@@ -62,6 +64,59 @@ static_assert(codecs::encodable<files, csv::format> && codecs::decodable<files, 
 static_assert(codecs::encodable<std::vector<std::array<std::string, 2>>, csv::format>);
 static_assert(!codecs::decodable<std::vector<std::array<std::string, 2>>, csv::format>);
 static_assert(!codecs::encodable<std::string, csv::format>);
+
+// A non-suspending pass acquires the range end once, even for a record sequence.
+struct counted_files {
+    std::array<file_entry, 2> items{{{.name = "a", .size = 1}, {.name = "b", .size = 2}}};
+    std::size_t& ends;
+
+    [[nodiscard]] auto begin() const { return items.begin(); }
+
+    [[nodiscard]] auto end() const {
+        ++ends;
+        return items.end();
+    }
+
+    [[nodiscard]] auto size() const { return items.size(); }
+};
+
+void complete_range() {
+    csv::format const fmt;
+    std::size_t ends{};
+    counted_files const source{.ends = ends};
+    constexpr auto expected = "name,length\r\na,1\r\nb,2\r\n"sv;
+    BOOST_TEST_EQ(codecs::encoded_size(fmt, source), expected.size());
+    BOOST_TEST_EQ(ends, 1U);
+    ends = 0;
+    auto const text = codecs::encode(fmt, source);
+    BOOST_TEST(text && *text == expected);
+    BOOST_TEST_EQ(ends, 2U);
+}
+
+void schema_header() {
+    test::counting_resource names;
+    auto options = csv::write_options().encoding;
+    options.limits.max_header_bytes = 10;  // name + length
+    webcpp::wire::count_sink sink;
+    csv::encoder out(sink, options, &names);
+    BOOST_TEST(csv::adapters::write(out, files{}));
+    BOOST_TEST_EQ(out.bytes_written(), "name,length\r\n"sv.size());
+    BOOST_TEST_EQ(names.allocations, 0U);
+
+    // The unescaped name budget still applies in column order.
+    options.limits.max_header_bytes = 9;
+    csv::encoder tight(sink, options, &names);
+    auto const refusal = csv::adapters::write(tight, files{});
+    BOOST_TEST(!refusal && refusal.error() == csv::errc::header_limit_exceeded);
+    BOOST_TEST(tight.error() == csv::errc::header_limit_exceeded);
+    BOOST_TEST_EQ(tight.bytes_written(), "name"sv.size());
+
+    // A positional table supplies its own header, without a schema proof.
+    std::vector<std::array<std::string, 2>> const rows{{"x", "x"}};
+    out.reset();
+    auto const duplicate = csv::adapters::write(out, rows);
+    BOOST_TEST(!duplicate && duplicate.error() == csv::errc::duplicate_header);
+}
 
 void round_trip() {
     csv::format const fmt = csv::format();
@@ -217,6 +272,8 @@ void errors_and_options() {
 }  // namespace
 
 int main() {
+    complete_range();
+    schema_header();
     round_trip();
     reuse_rows();
     reuse_numeric_rows();
