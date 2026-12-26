@@ -47,30 +47,42 @@ class RawData(unittest.TestCase):
             self.assertEqual(float(data[0][key]), expected)
         self.assertGreater(float(data[0]["MiB_per_s"]), 0)
 
-    def test_prepared_index_latency(self):
-        self.fixture("records,index_reuse,36027", 16_384)
+    def test_cbor_view_latency(self):
+        for operation in ("view_lazy", "index_reuse"):
+            with self.subTest(operation=operation):
+                self.fixture(f"records,{operation},36027", 16_384)
+                collect.summarize(self.root, 3)
+                with (self.root / "summary.csv").open() as stream:
+                    row, = csv.DictReader(stream)
+                self.assertEqual(float(row["median_ns"]), 7)
+                self.assertEqual(row["MiB_per_s"], "")
+
+    def test_fixed_index_throughput(self):
+        self.fixture("records,view_index_fixed,36027", 3)
         collect.summarize(self.root, 3)
         with (self.root / "summary.csv").open() as stream:
             row, = csv.DictReader(stream)
-        self.assertEqual(float(row["median_ns"]), 7)
-        self.assertEqual(row["MiB_per_s"], "")
+        self.assertGreater(float(row["MiB_per_s"]), 0)
 
-    def test_old_index_inventory(self):
-        for workload, count in (("small,index_reuse,20", 300), ("records,index_reuse,36027", 3),
-                                ("binary,index_reuse,262168", 4)):
-            with self.subTest(workload=workload):
-                self.fixture(workload, count)
-                with self.assertRaisesRegex(ValueError, "index_reuse"):
-                    collect.summarize(self.root, 3)
+    def test_old_cbor_view_inventory(self):
+        for operation in ("view_lazy", "index_reuse"):
+            for case, size, count in (("small", 20, 300), ("records", 36027, 3),
+                                      ("binary", 262168, 4)):
+                with self.subTest(operation=operation, case=case):
+                    self.fixture(f"{case},{operation},{size}", count)
+                    with self.assertRaisesRegex(ValueError, operation):
+                        collect.summarize(self.root, 3)
 
-    def test_invalid_index_batch(self):
-        self.fixture("records,index_reuse,36027", 16_384)
-        samples = (self.root / "timing.csv").read_text(encoding="utf-8").splitlines()
-        for bad in ("records,index_reuse,36027,1,3,15", "records,index_reuse,36027,1,16384,0", ""):
-            with self.subTest(bad=bad):
-                self.write("timing.csv", "\n".join([samples[0], bad, *samples[2:]]) + "\n")
-                with self.assertRaisesRegex(ValueError, "index_reuse"):
-                    collect.summarize(self.root, 3)
+    def test_invalid_cbor_view_batch(self):
+        for operation in ("view_lazy", "index_reuse"):
+            workload = f"records,{operation},36027"
+            self.fixture(workload, 16_384)
+            samples = (self.root / "timing.csv").read_text(encoding="utf-8").splitlines()
+            for bad in (f"{workload},1,3,15", f"{workload},1,16384,0", ""):
+                with self.subTest(operation=operation, bad=bad):
+                    self.write("timing.csv", "\n".join([samples[0], bad, *samples[2:]]) + "\n")
+                    with self.assertRaisesRegex(ValueError, operation):
+                        collect.summarize(self.root, 3)
 
     def test_invalid_runs(self):
         for name, extra in (("timing-2.csv", "x,y,4,1,2,0\n"),

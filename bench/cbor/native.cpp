@@ -239,7 +239,10 @@ void run(std::string_view name, T const& value, std::size_t repeat) {
     require(count && *count == 2, "index size");
     std::vector<cbor::views::index_record> slots(*count);
     cbor::views::index_workspace workspace(slots);
-    group.measure("view_lazy", [&](bool verify) {
+    // Reading the root and scanning its two prepared entries can each take
+    // less than a clock tick with the short batches used for full conversions.
+    sample::workload const views{.name = name, .bytes = input.size(), .iterations = 16'384};
+    views.measure("view_lazy", [&](bool verify) {
         auto const item = cbor::views::read(input);
         require(item.has_value(), "view");
         if (verify) {
@@ -270,9 +273,7 @@ void run(std::string_view name, T const& value, std::size_t repeat) {
     });
     auto const index = root->indexed(workspace);
     require(index.has_value(), "index");
-    // Each prepared map has two entries. Three scans can finish within a single clock tick.
-    sample::workload const reuse{.name = name, .bytes = input.size(), .iterations = 16'384};
-    reuse.measure("index_reuse", [&](bool verify) {
+    views.measure("index_reuse", [&](bool verify) {
         std::size_t bytes = 0;
         for (auto const& entry : *index) {
             bytes += entry.key.encoded_bytes().size() + entry.value.encoded_bytes().size();

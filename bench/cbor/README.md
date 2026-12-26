@@ -19,13 +19,19 @@ cursor and the Wire cursor walk the entire document. A hand-written encoder
 and the Wire structural writer use the same caller-owned output span for the
 manifest and must reproduce the Codecs bytes in the general profile.
 
-`view_lazy` obtains a borrowed root. `view_index_fixed` checks the root map
+`view_lazy` reads the root header and any leading tags to obtain a borrowed
+view. The untimed verification checks the full encoded extent. The timed
+calls leave descendants untouched. `view_index_fixed` checks the root map
 and fills caller storage sized before the operation. `index_reuse` scans
-those entries without rebuilding the index. All three root maps have two
-entries. Each batch runs 16,384 scans so even short scans advance the
-timer reliably. Report time per scan. The input size identifies the fixture
-and the throughput column stays empty. `project_only` starts with the lazy
-document and materializes a fresh typed value. These operations have
-different validation and traversal costs.
+the two prepared entries of each root map.
+
+A short batch of `view_lazy` or `index_reuse` calls can finish within one
+clock tick. Both workloads use 16,384 calls per batch on every fixture.
+The collector rejects other batch sizes and reports latency per call.
+The input size identifies the fixture. MiB/s stays empty for these two
+operations because neither traverses the encoded document.
+
+`project_only` starts with the lazy document and materializes a fresh typed
+value. These operations have different validation and traversal costs.
 
 No timing, memory or binary size results have been recorded for this driver.

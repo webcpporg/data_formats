@@ -81,7 +81,8 @@ separately since low load alone cannot establish isolation.
   deviation of those medians, their range and the pooled nearest-rank
   p95 of batch averages. MiB/s uses encoded bytes and the median latency.
   Borrowed views can skip payloads. This rate does not measure memory bandwidth.
-  CBOR `index_reuse` leaves MiB/s blank because it only reads a prepared index.
+  CBOR `view_lazy` and `index_reuse` report latency alone. Reading a root
+  header or scanning a prepared index skips the encoded contents.
 * `allocations.csv` counts global C++ allocation calls and peak live requested
   bytes in one verified operation in a separate executable. Retained bytes
   are measured at explicit result checkpoints before destruction. A blank
