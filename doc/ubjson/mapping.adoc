@@ -52,11 +52,11 @@ floats never to integers (`type_mismatch`). A NaN keeps its payload; a
 === Reading
 
 `codecs::decode_into(fmt, input, out)` reads exactly one root, optionally surrounded
-by no-op bytes, directly into the destination: the push parser drives
-`wire::typed_reader` through `adapters::wire_handler`, and no index or
-intermediate value is built. `parser_for<T>` is the same parser for input
-that arrives in pieces; it can be reset to read the next root into the same
-destination.
+by no-op bytes. The recognizer passes values directly to `wire::typed_reader`
+without building an index or an intermediate value. For input that arrives in
+pieces, `parser_for<T>` drives the same recognizer through
+`adapters::wire_handler`. Reset the parser to read another root into the
+same destination.
 
 [source,cpp]
 ----
@@ -95,20 +95,22 @@ missing, unknown or repeated key is `missing_field`, `unknown_field` or
 `duplicate_key`, unless
 `wire::project_options{.unknown = wire::unknown_keys::ignore}` skips unknown
 keys. A failed `codecs::decode_into` can leave a partial record.
-A sequence or map root is cleared first and can keep a prefix of
-complete entries after a failure.
+When reading directly into a reused `std::vector`, a failure can leave
+a partially updated element and an unchanged suffix. Other sequences
+and maps can keep a prefix of complete entries. Check the result before
+using the destination.
 
-A record's binary member is filled one element at a time by typed parsing:
-the typed reader's leaf conversion has no per-value state, so a `+[$U#n+`
-array arrives as its begin event, one integer per byte and its end. View
-projection copies the payload of `+[$U#n+` at once; prefer it for large binary
-values (see <<ubjson-benchmarks>>).
+For a binary member, a counted array of unsigned octets (`+[$U#n+`) lets the
+typed reader append a contiguous block at once. Each input fragment can
+supply a separate block. The count and the document budget still bound
+every read. Other integer arrays check each element before appending it.
 
 [#ubjson-mapping-write]
 === Writing
 
-`codecs::encode(fmt, value)` returns the complete encoding, written by the pull
-serializer; `serializer` writes the same bytes into caller buffers. Records
+`codecs::encode(fmt, value)` measures the complete encoding and writes it
+directly into the checked span. The pull `serializer` writes the same bytes
+into caller buffers across successive reads. Records
 and sized ranges are counted containers, ranges without a size are unsized,
 integers use the smallest marker, and `std::vector<std::byte>` is `+[$U#n+`.
 Map entries follow the map's iteration order, so a `std::unordered_map` with

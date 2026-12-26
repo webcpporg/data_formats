@@ -57,12 +57,13 @@ leaf. Quotes never change a value: `"42"` is 42.
 === Operations
 
 `codecs::decode_into(fmt, input, out)` reads a complete table directly
-into a destination. For records, the parser drives `wire::typed_reader`.
-For row tables it uses Wire's destination rules directly. Neither path
-builds an index. A sequence receives each complete record, so a failure
-can leave a prefix. A one-record destination requires exactly one data
-record. A different count gives `record_count_mismatch`. Even a late
-failure can leave the destination partly updated.
+into a destination. The parser resolves header names once against the Wire
+schema. Each field goes to its selected member, in declaration order when
+there is no header. Record tables and positional rows use Wire sequence
+storage without building an index. A one-record destination requires exactly
+one data record. A different count gives `record_count_mismatch`. Direct
+input can overwrite fields as they arrive. A failure can leave a partially
+updated record and an old suffix in a reused vector.
 
 Use `parser_for<T>` to consume chunks. It takes the parsing options and
 mapping options and reports `invalid_argument` if they disagree about the

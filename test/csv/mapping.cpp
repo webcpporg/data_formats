@@ -285,6 +285,16 @@ void closed_records() {
     ragged.parsing.dialect.ragged = csv::ragged_rows::allow;
     agree<files>("name,length\r\ndemo\r\n", ragged, errc::missing_field);
     agree<files>("name,length\r\ndemo,42,x\r\n", ragged, errc::unknown_field);
+    // A row can omit ignored columns only after its final required column.
+    ragged.unknown_columns = wire::unknown_keys::ignore;
+    constexpr auto reordered = "extra,length,name,tail\r\nx,42,demo\r\n"sv;
+    agree<files>(reordered, ragged, {}, &one);
+    agree<files>("extra,length,name,tail\r\nx,42\r\n", ragged, errc::missing_field);
+    for (std::size_t k = 0; k <= reordered.size(); ++k) {
+        files out;
+        BOOST_TEST(!split_parse(out, reordered, k, ragged));
+        BOOST_TEST(out == one);
+    }
     // The CSV override wins over the shared Wire name.
     model::renamed const r{.a = "1", .b = "2"};
     error_code ec;

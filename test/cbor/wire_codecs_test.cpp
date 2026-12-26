@@ -488,6 +488,50 @@ void tagged_values_are_refused() {
     BOOST_TEST(field && field->offset == 1U);
 }
 
+// A malformed byte rejects the payload before conversion. A valid prefix ending
+// mid-scalar is rejected at the chunk boundary, after the payload callback.
+void long_text_error_order() {
+    auto input = hex("81 7a 00 01 00 00");
+    auto const start = input.size();
+    input.insert(input.end(), 65536U, 'x');
+    input.back() = 0xff;
+    auto const malformed = refusal<std::vector<int>>(input, cbor::errc::invalid_utf8);
+    BOOST_TEST(malformed && malformed->stage == cbor::error_stage::text);
+    BOOST_TEST(malformed && malformed->offset == input.size() - 1 && malformed->item_offset == 1U);
+    BOOST_TEST(malformed && malformed->path_size == 1U &&
+               malformed->path[0].kind == cbor::path_kind::array_element &&
+               malformed->path[0].index == 0U);
+    input.back() = 0xc2;
+    auto const conversion = refusal<std::vector<int>>(input, cbor::errc::type_mismatch);
+    BOOST_TEST(conversion && conversion->stage == cbor::error_stage::conversion);
+    BOOST_TEST(conversion && conversion->offset == start && conversion->item_offset == 1U);
+    auto const incomplete = refusal<std::vector<std::string>>(input, cbor::errc::invalid_utf8);
+    BOOST_TEST(incomplete && incomplete->stage == cbor::error_stage::text);
+    BOOST_TEST(incomplete && incomplete->offset == input.size() && incomplete->item_offset == 1U);
+    BOOST_TEST(incomplete && incomplete->path_size == 1U &&
+               incomplete->path[0].kind == cbor::path_kind::array_element &&
+               incomplete->path[0].index == 0U);
+}
+
+// Exercise every argument width for both integer majors in one typed read.
+void integer_widths() {
+    using values = std::vector<std::int64_t>;
+    auto input =
+        hex("8a 17 18 18 19 01 00 1a 00 01 00 00 1b 00 00 00 01 00 00 00 00 "
+            "37 38 18 39 01 00 3a 00 01 00 00 3b 00 00 00 01 00 00 00 00");
+    values const expected{23, 24, 256, 65536, 4294967296LL, -24, -25, -257, -65537, -4294967297LL};
+    auto const decoded = codecs::decode<values>(cbor::format(), input);
+    BOOST_TEST(decoded && *decoded == expected);
+    while (!input.empty()) {
+        input.pop_back();
+        auto const cut = refusal<values>(input, cbor::errc::unexpected_eof);
+        BOOST_TEST(cut && cut->offset == input.size());
+    }
+    auto const ranged =
+        refusal<values>(hex("81 1b 80 00 00 00 00 00 00 00"), cbor::errc::number_out_of_range);
+    BOOST_TEST(ranged && ranged->offset == 1U && ranged->item_offset == 1U);
+}
+
 void malformed_record_keys() {
     // Invalid UTF-8 in a record key is located at the offending byte, under
     // both policies; projection reports the same code.
@@ -749,7 +793,9 @@ int main() {
     round_trips();
     located_decode_diagnostics();
     tagged_values_are_refused();
+    integer_widths();
     malformed_record_keys();
+    long_text_error_order();
     located_encode_diagnostics();
     static_keys_and_limits();
     dynamic_keys_and_limits();

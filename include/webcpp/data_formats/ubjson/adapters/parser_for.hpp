@@ -16,6 +16,8 @@
 #include <webcpp/data_formats/ubjson/options.hpp>
 #include <webcpp/data_formats/ubjson/types.hpp>
 
+#include <webcpp/wire/event.hpp>
+#include <webcpp/wire/input.hpp>
 #include <webcpp/wire/project.hpp>
 
 #include <boost/assert/source_location.hpp>
@@ -23,6 +25,7 @@
 #include <boost/system/system_error.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 // readability-trailing-comma takes the comma after an empty {} argument for a
@@ -34,18 +37,41 @@ namespace webcpp::data_formats::ubjson::adapters::detail {
 template <adapters::destination T>
 void read_complete(T& out, byte_view input, boost::system::error_code& ec,
                    parse_options const& options = {}, wire::project_options projection = {}) {
-    basic_parser<adapters::wire_handler<typed_visitor<T, true>>> p(options, &out, projection);
-    auto const n = p.write_some(false, input, ec);
-    if (ec) {
-        return;
+    // A final input never produces partial text, so no event needs buffering.
+    // Keep all grammar, byte budgets and counted ends in the same machine.
+    using ubjson::detail::machine;
+    machine decoder(options.limits);
+    wire::typed_reader<T, input_binding, true> reader(out, projection);
+    ec.clear();
+    while (!decoder.done() && !reader.done()) {
+        auto const n = reader.accepts_bytes() ? decoder.take_bytes(input.size()) : 0;
+        if (n != 0) {
+            auto block = wire::make_bytes(input.first(n));
+            block.where = wire::position::element;
+            block.offset = decoder.offset() - n;
+            block.depth = static_cast<std::uint32_t>(decoder.depth());
+            reader(block, ec);
+            input = input.subspan(n);
+        } else {
+            auto const step = decoder.next(input, true);
+            if (step.result != machine::status::event) {
+                ec = decoder.failed() ? decoder.error() : make_error_code(errc::incomplete);
+                return;
+            }
+            input = input.subspan(step.consumed);
+            auto const& e = decoder.current();
+            if (e.kind == event_kind::noop) {
+                continue;
+            }
+            reader(e.to_wire(), ec);
+        }
+        if (ec) {
+            return;
+        }
     }
-    auto const rest = input.subspan(n);
-    if (ubjson::detail::leading_noops(rest) != rest.size()) {
+    if (ubjson::detail::leading_noops(input) != input.size()) {
         ec = make_error_code(errc::trailing_data);
-        return;
-    }
-    auto const& reader = p.handler().visitor();
-    if (!p.done() || !reader.done()) {
+    } else if (!decoder.done() || !reader.done()) {
         ec = make_error_code(errc::incomplete);
     }
 }

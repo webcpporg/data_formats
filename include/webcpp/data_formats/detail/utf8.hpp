@@ -11,9 +11,31 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 
 namespace webcpp::data_formats::detail {
+
+/** Test short ASCII spans without reading outside the fragment. */
+template <class Unit>
+[[nodiscard]] inline bool short_ascii(Unit const* p, std::size_t size) noexcept {
+    static_assert(sizeof(Unit) == 1);
+    if (size < 4 || size > 16) {
+        return false;
+    }
+    if (size < 8) {
+        std::uint32_t left{};
+        std::uint32_t right{};
+        std::memcpy(&left, p, 4);
+        std::memcpy(&right, p + size - 4, 4);
+        return ((left | right) & 0x80808080U) == 0;
+    }
+    std::uint64_t left{};
+    std::uint64_t right{};
+    std::memcpy(&left, p, 8);
+    std::memcpy(&right, p + size - 8, 8);
+    return ((left | right) & 0x8080808080808080ULL) == 0;
+}
 
 /** What the lead byte of a multi-byte sequence says of it. */
 struct utf8_lead {
@@ -69,6 +91,11 @@ struct utf8_lead {
 */
 template <class Unit>
 [[nodiscard]] constexpr bool valid_utf8_units(Unit const* text, std::size_t n) noexcept {
+    if !consteval {
+        if (short_ascii(text, n)) {
+            return true;
+        }
+    }
     auto const at = [text](std::size_t i) { return static_cast<std::uint8_t>(text[i]); };
     std::size_t i = 0;
     while (i < n) {

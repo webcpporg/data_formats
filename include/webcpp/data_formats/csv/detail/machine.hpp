@@ -322,7 +322,14 @@ class machine {
             }
             auto const c = classes_[b];
             switch (c) {
-                case byte_class::text: ++pos; continue;
+                case byte_class::text:
+                    // An ASCII run leaves the UTF-8 state unchanged. Stop at
+                    // the first byte requiring a dialect or encoding decision.
+                    do {
+                        ++pos;
+                    } while (pos < end &&
+                             classes_[static_cast<unsigned char>(p[pos])] == byte_class::text);
+                    continue;
                 case byte_class::lead:
                     utf8_.lead(b);
                     ++pos;
@@ -538,7 +545,7 @@ class machine {
                 open_field(at, false);
                 piece_begin_ = c.pos;
                 state_ = state::unquoted;
-                return std::nullopt;
+                return on_unquoted(c);
         }
     }
 

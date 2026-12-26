@@ -79,6 +79,34 @@ void round_trip() {
     BOOST_TEST(fixture && to_hex(std::as_bytes(std::span(*fixture))) == "5b 24 55 23 55 02 01 02");
 }
 
+void complete_input() {
+    ub::format fmt;
+    // A typed U array can deliver a block. Neither no-ops nor terminators
+    // have a structural meaning inside its declared payload.
+    auto const input = hex("4e 5b 24 55 23 55 04 4e 5d 00 ff 4e");
+    auto const expected = hex("4e 5d 00 ff");
+    bytes out(32);
+    auto const capacity = out.capacity();
+    auto const short_input = ub::byte_view(input).first(9);
+    auto const short_result = codecs::decode_into(fmt, short_input, out);
+    BOOST_TEST(!short_result && short_result.error() == ub::errc::incomplete);
+    fmt.limits.max_document_size = 9;
+    auto const limited = codecs::decode_into(fmt, input, out);
+    BOOST_TEST(!limited && limited.error() == ub::errc::document_limit_exceeded);
+    fmt = {};
+    BOOST_TEST(codecs::decode_into(fmt, input, out));
+    BOOST_TEST(out == expected);
+    BOOST_TEST_EQ(out.capacity(), capacity);
+    auto extra = input;
+    extra.push_back(std::byte{'Z'});
+    auto const trailing = codecs::decode_into(fmt, extra, out);
+    BOOST_TEST(!trailing && trailing.error() == ub::errc::trailing_data);
+    auto const empty = codecs::decode_into(fmt, hex("4e 4e"), out);
+    BOOST_TEST(!empty && empty.error() == ub::errc::incomplete);
+    BOOST_TEST(codecs::decode_into(fmt, hex("5b 24 55 23 55 00"), out));
+    BOOST_TEST(out.empty());
+}
+
 void exact_outputs() {
     ub::format const fmt;
     manifest const m{.files = {{.name = "demo", .size = 42}}, .tags = {{"k", "v"}}};
@@ -179,6 +207,7 @@ void boundaries() {
 
 int main() {
     round_trip();
+    complete_input();
     exact_outputs();
     complete_output();
     boundaries();

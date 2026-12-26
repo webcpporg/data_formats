@@ -56,7 +56,7 @@ differ is pinned by a test.
 |Trailing bytes |`trailing_data`, except no-op bytes.
 |Repeated keys |Kept by the views (the specification is silent); refused by records (`duplicate_key`) and by maps through their insertion (`sink_rejected`).
 |Container form of the mapping |Counted when the size is known, unsized otherwise; `std::vector<std::byte>` as `+[$U#n+`. The push encoder writes whatever header its caller declares.
-|Binary on input |Any array of integers from 0 to 255 fills `std::vector<std::byte>`; the typed reader's leaf interface has no per-value state, and `+[$U#n+` is an encoding of the same array.
+|Binary on input |Any array of integers from 0 to 255 fills `std::vector<std::byte>`. The typed reader can consume a `+[$U#n+` payload in contiguous blocks.
 |Default limits |Depth 64, 2^24^ elements and values, 64 MiB strings and documents, 4096-byte numbers; all configurable.
 |===
 

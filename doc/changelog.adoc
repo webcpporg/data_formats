@@ -12,16 +12,16 @@
 === Unreleased
 
 // tag::unreleased[]
-* Improved general CBOR Wire sizing by counting argument widths without emitting header bytes.
-* Improved general-profile CBOR output for complete Wire values and shared header encoding with streaming output.
-* Added exact, growing and capacity-hinted output choices to the CBOR Wire guide.
-* Added one-pass CBOR appends to reusable byte vectors with rollback on failure through Codecs.
+* Improved general CBOR sizing by counting argument widths directly and shared header encoding between complete Wire values and streaming output.
+* Added exact, growing and capacity-hinted output choices to the CBOR Wire guide and one-pass Codecs appends with rollback on failure.
 * Added direct Wire traversal for complete CBOR writes and kept resumable traversal for pull serializers.
 * Improved CBOR encoding of complete text and byte strings while preserving diagnostics and checked output.
 * Improved exact CBOR encoding for general and deterministic profiles by preparing record keys at compile time and checking key workspace without copying names.
 * Fixed CSV output to deferred sinks so later fields cannot overwrite earlier numbers or Booleans.
 * Improved typed CSV and Bencode writes by avoiding temporary storage for known record names.
 * Improved complete MessagePack, UBJSON and BSON writes into measured buffers, including in-place BSON length updates.
+* Improved typed CSV reads by resolving columns once, visiting members directly and converting complete numeric fields without a temporary string.
+* Improved typed CBOR and Bencode reads, reduced short ASCII validation work in BSON, MessagePack and UBJSON, and read complete UBJSON fields directly.
 // end::unreleased[]
 
 [#data_formats-changelog-0-1-0]

@@ -147,6 +147,18 @@ void partial_fragments() {
     BOOST_TEST_EQ(p.handler().trace, via_parser(input).trace);
 }
 
+void interrupted_utf8() {
+    // ASCII bytes cannot separate a lead byte from its continuation.
+    auto const input = doc({elem(0x02, "q", str("\xc3qrstuvwx\xa9"))});
+    parser p({});
+    error_code ec;
+    p.write_some(true, part(input, 0, 12), ec);
+    BOOST_TEST(!ec);
+    p.write_some(true, part(input, 12, 20), ec);
+    BOOST_TEST(ec == errc::invalid_utf8);
+    BOOST_TEST_EQ(p.error_offset(), 11u);
+}
+
 // A completed root consumes only its prefix; the caller owns the suffix.
 void suffix() {
     for (auto const& input : valid_fixtures()) {
@@ -241,6 +253,35 @@ outcome split_at(bytes const& input, std::size_t k, bson::parse_options const& o
     r.offset = ec ? p.error_offset() : 0;
     r.trace = p.handler().trace;
     return r;
+}
+
+void array_index_splits() {
+    // Split the index 10 at either digit and at its terminator.
+    auto const elements = doc({
+        elem(0x0a, "0", {}),
+        elem(0x0a, "1", {}),
+        elem(0x0a, "2", {}),
+        elem(0x0a, "3", {}),
+        elem(0x0a, "4", {}),
+        elem(0x0a, "5", {}),
+        elem(0x0a, "6", {}),
+        elem(0x0a, "7", {}),
+        elem(0x0a, "8", {}),
+        elem(0x0a, "9", {}),
+        elem(0x0a, "10", {}),
+    });
+    auto const input = doc({elem(0x04, "a", elements)});
+    auto const index = input.size() - 5;
+    for (auto const offset : {index, index + 1, index + 2}) {
+        auto invalid = input;
+        invalid[offset] = std::byte{'x'};
+        for (std::size_t k = index; k <= index + 3; ++k) {
+            BOOST_TEST(split_at(input, k, {}).ok);
+            auto const result = split_at(invalid, k, {});
+            BOOST_TEST(result.code == errc::invalid_array_key);
+            BOOST_TEST_EQ(result.offset, index);
+        }
+    }
 }
 
 // The array key and regex option policies hold their state across fragments.
@@ -407,10 +448,12 @@ int main() {
     every_truncation();
     one_byte_writes();
     partial_fragments();
+    interrupted_utf8();
     suffix();
     sticky_and_reset();
     broken_splits();
     policies_at_every_split();
+    array_index_splits();
     explicit_fail();
     reset_notifies_handler();
     handler_failure();

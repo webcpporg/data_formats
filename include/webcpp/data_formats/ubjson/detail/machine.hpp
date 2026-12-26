@@ -31,22 +31,28 @@
 
 namespace webcpp::data_formats::ubjson::detail {
 
+/** Read an unaligned big-endian field of a known width. */
+template <class T>
+[[nodiscard]] inline T read_field(std::byte const* p) noexcept {
+    std::uint64_t bits = 0;
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+        bits = (bits << 8U) | std::to_integer<std::uint8_t>(p[i]);
+    }
+    return static_cast<T>(bits);
+}
+
 /** Decode a big-endian integer payload.
     @param m An integer marker.
     @param p Its payload_size(m) bytes.
     @return The exact value; U is unsigned, the others two's complement.
 */
 [[nodiscard]] inline std::int64_t decode_integer(marker m, std::byte const* p) noexcept {
-    std::uint64_t v = 0;
-    for (std::size_t i = 0, n = payload_size(m); i < n; ++i) {
-        v = (v << 8U) | std::to_integer<std::uint8_t>(p[i]);
-    }
     switch (m) {
-        case marker::int8: return static_cast<std::int8_t>(v);
-        case marker::uint8: return static_cast<std::int64_t>(v);
-        case marker::int16: return static_cast<std::int16_t>(v);
-        case marker::int32: return static_cast<std::int32_t>(v);
-        default: return static_cast<std::int64_t>(v);
+        case marker::int8: return read_field<std::int8_t>(p);
+        case marker::uint8: return read_field<std::uint8_t>(p);
+        case marker::int16: return read_field<std::int16_t>(p);
+        case marker::int32: return read_field<std::int32_t>(p);
+        default: return read_field<std::int64_t>(p);
     }
 }
 
@@ -56,11 +62,7 @@ namespace webcpp::data_formats::ubjson::detail {
     @return The bits, in the low 32 bits for d.
 */
 [[nodiscard]] inline std::uint64_t decode_bits(marker m, std::byte const* p) noexcept {
-    std::uint64_t v = 0;
-    for (std::size_t i = 0, n = payload_size(m); i < n; ++i) {
-        v = (v << 8U) | std::to_integer<std::uint8_t>(p[i]);
-    }
-    return v;
+    return m == marker::float32 ? read_field<std::uint32_t>(p) : read_field<std::uint64_t>(p);
 }
 
 /** The single resumable token recognizer of UBJSON Draft 12.
@@ -417,14 +419,8 @@ private:
         where_ = wire::position::key;
         marker_ = marker::string;
         typed_ = true;
-        begin_ = length_at_ = total_;
-        take(1);
-        length_marker_ = m;
-        need_ = payload_size(m);
-        have_ = 0;
-        purpose_ = purpose::key;
-        state_ = state::length_payload;
-        return std::nullopt;
+        begin_ = total_;
+        return start_length(m, purpose::key);
     }
 
     outcome start_value(marker m, bool typed, wire::position where) {
@@ -456,38 +452,37 @@ private:
             case marker::high_precision:
                 purpose_ = m == marker::string ? purpose::string : purpose::number;
                 state_ = state::length_marker;
-                return std::nullopt;
+                return length_marker();
             case marker::array_begin:
             case marker::object_begin: return open(m);
             default:
                 need_ = payload_size(m);
                 have_ = 0;
                 state_ = state::fixed_payload;
-                return std::nullopt;
+                return fixed_payload();
         }
     }
 
-    /** Copy up to need_ bytes into scratch; true when complete. */
-    bool gather() noexcept {
+    /** Borrow contiguous fields and copy only fields split between writes. */
+    byte_view take_field() noexcept {
+        if (have_ == 0 && avail() >= need_) {
+            byte_view const data(in_ + pos_, need_);
+            take(need_);
+            return data;
+        }
         auto const n = (std::min)(need_ - have_, avail());
         if (n != 0u) {
             std::memcpy(scratch_.data() + have_, in_ + pos_, n);
         }
         take(n);
         have_ += n;
-        return have_ == need_;
+        return have_ == need_ ? byte_view(scratch_.data(), need_) : byte_view{};
     }
 
     outcome fixed_payload() noexcept {
-        byte_view data;
-        if (have_ == 0 && avail() >= need_) {
-            data = byte_view(in_ + pos_, need_);
-            take(need_);
-        } else {
-            if (!gather()) {
-                return starve();
-            }
-            data = byte_view(scratch_.data(), need_);
+        auto const data = take_field();
+        if (data.empty()) {
+            return starve();
         }
         if (marker_ == marker::float32 || marker_ == marker::float64) {
             prepare(event_kind::floating).bits = decode_bits(marker_, data.data());
@@ -513,20 +508,35 @@ private:
         if (!is_integer_marker(m)) {
             return fail(errc::invalid_length, total_);
         }
+        return start_length(m, purpose_);
+    }
+
+    /** The integer marker is known and the current byte still names it. */
+    outcome start_length(marker m, purpose why) noexcept {
         length_at_ = total_;
         take(1);
+        purpose_ = why;
+        if (m == marker::uint8 && avail() != 0) {
+            auto const size = std::to_integer<std::uint8_t>(in_[pos_]);
+            take(1);
+            return finish_length(size);
+        }
         length_marker_ = m;
         need_ = payload_size(m);
         have_ = 0;
         state_ = state::length_payload;
-        return std::nullopt;
+        return length_payload();
     }
 
-    outcome length_payload() {
-        if (!gather()) {
+    outcome length_payload() noexcept {
+        auto const data = take_field();
+        if (data.empty()) {
             return starve();
         }
-        auto const v = decode_integer(length_marker_, scratch_.data());
+        return finish_length(decode_integer(length_marker_, data.data()));
+    }
+
+    outcome finish_length(std::int64_t v) noexcept {
         if (v < 0) {
             return fail(errc::negative_length, length_at_);
         }
@@ -547,13 +557,13 @@ private:
                 return fail(errc::invalid_number, payload_at_);
             }
             number_.reset();
-            return std::nullopt;
+            return text();
         }
         utf8_.reset();
         if (n == 0) {
             return text_event({}, true);
         }
-        return std::nullopt;
+        return text();
     }
 
     outcome text_event(byte_view part, bool last) noexcept {
@@ -693,14 +703,7 @@ private:
         if (!is_integer_marker(m)) {
             return fail(errc::invalid_length, total_);
         }
-        length_at_ = total_;
-        take(1);
-        length_marker_ = m;
-        need_ = payload_size(m);
-        have_ = 0;
-        purpose_ = purpose::count;
-        state_ = state::length_payload;
-        return std::nullopt;
+        return start_length(m, purpose::count);
     }
 
     outcome counted(std::uint64_t n) noexcept {

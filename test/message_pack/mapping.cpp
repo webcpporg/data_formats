@@ -904,6 +904,18 @@ error_code offer(T& out, std::initializer_list<wire::event> events) {
     return reader.done() ? error_code{} : make_error_code(mp::errc::incomplete);
 }
 
+void interrupted_utf8() {
+    // A short ASCII fragment cannot interrupt a multibyte sequence in a field name.
+    auto const input = hex("81 a6 c3 61 62 63 64 a9 c0");
+    defaults d{};
+    mp::parser_for<defaults> p(mp::parse_options(), &d);
+    error_code ec;
+    (void)p.write_some(true, mp::byte_view(input).first(3), ec);
+    BOOST_TEST(!ec);
+    (void)p.write_some(true, mp::byte_view(input).subspan(3, 4), ec);
+    BOOST_TEST(ec == mp::errc::invalid_utf8);
+}
+
 void foreign_fragments() {
     using wire::event_kind;
     // The library's convention: the total in count, the offset in argument.
@@ -1050,6 +1062,7 @@ int main() {
     projection_reserve();
     fragmented_timestamps();
     foreign_fragments();
+    interrupted_utf8();
     error_domain();
     return boost::report_errors();
 }

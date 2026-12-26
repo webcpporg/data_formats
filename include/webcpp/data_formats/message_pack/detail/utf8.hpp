@@ -66,6 +66,11 @@ public:
         @return False at the first ill-formed byte.
     */
     constexpr bool feed(byte_view part) noexcept {
+        if !consteval {
+            if (need_ == 0 && data_formats::detail::short_ascii(part.data(), part.size())) {
+                return true;
+            }
+        }
         return std::ranges::all_of(
             part, [this](std::byte b) { return accept(std::to_integer<std::uint8_t>(b)); });
     }

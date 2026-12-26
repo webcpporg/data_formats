@@ -110,6 +110,45 @@ void fixtures() {
     }
 }
 
+void mixed_widths() {
+    // Count, key and text lengths may use wider markers than required.
+    auto const input =
+        hex("7b 23 4c 00 00 00 00 00 00 00 02 "
+            "6c 00 00 00 01 61 53 49 00 04 74 65 78 74 "
+            "55 01 62 4c ff ff ff ff ff ff ff fe");
+    auto const result = parse_whole(input);
+    BOOST_TEST(!result.error);
+    BOOST_TEST_EQ(result.trace, R"({#2 K"a" S"text" K"b" L-2 })");
+    every_split("mixed widths", input);
+    every_truncation("mixed widths", input);
+}
+
+void short_strings() {
+    // Every byte matters, including the overlap of the two ASCII reads.
+    for (std::size_t n = 3; n <= 17; ++n) {
+        bytes input{std::byte{'S'}, std::byte{'U'}, static_cast<std::byte>(n)};
+        input.resize(3 + n, std::byte{'a'});
+        BOOST_TEST(!parse_whole(input).error);
+        for (std::size_t i = 3; i < input.size(); ++i) {
+            input[i] = std::byte{0xff};
+            auto const result = parse_whole(input);
+            BOOST_TEST(result.error == ub::errc::invalid_utf8);
+            BOOST_TEST_EQ(result.offset, i);
+            BOOST_TEST_EQ(result.consumed, i);
+            input[i] = std::byte{'a'};
+        }
+    }
+}
+
+void interrupted_utf8() {
+    // A short ASCII fragment cannot interrupt a multibyte sequence.
+    auto const input = hex("53 55 0a c3 61 62 63 64 65 66 67 68 a9");
+    auto const result = parse_chunks(input, {4, 12});
+    BOOST_TEST(result.error == ub::errc::invalid_utf8);
+    BOOST_TEST_EQ(result.offset, 4u);
+    BOOST_TEST_EQ(result.consumed, 4u);
+}
+
 void fragments() {
     // A string split inside its payload and inside a multibyte character.
     auto const in = hex("53 55 07 61 e2 82 ac 62 c3 a9");
@@ -409,6 +448,9 @@ void throwing() {
 
 int main() {
     fixtures();
+    mixed_widths();
+    short_strings();
+    interrupted_utf8();
     fragments();
     raw_events();
     pausing();

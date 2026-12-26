@@ -9,7 +9,9 @@
 
 #include <webcpp/data_formats/cbor/config.hpp>
 
+#include <webcpp/data_formats/cbor/detail/header.hpp>
 #include <webcpp/data_formats/cbor/detail/numeric.hpp>
+#include <webcpp/data_formats/cbor/detail/profile.hpp>
 #include <webcpp/data_formats/cbor/diagnostic.hpp>
 #include <webcpp/data_formats/cbor/events.hpp>
 
@@ -213,6 +215,31 @@ class event_translator {
     }
 
 public:
+    /** Form one integer event for a whole-input read. */
+    [[nodiscard]] wire::event integer(bytes_view input,
+                                      cbor::detail::header const& head) const noexcept {
+        wire::event result{};
+        result.kind = wire::event_kind::integer;
+        result.negative = head.major == 1;
+        result.argument = head.argument;
+        result.offset = head.start;
+        result.non_preferred = !cbor::detail::preferred_argument(input, head.start);
+        annotate(result);
+        return result;
+    }
+
+    /** Translate a complete definite text string including its original width flag. */
+    [[nodiscard]] wire::event text(bytes_view data, event_location location) const noexcept {
+        wire::event result{};
+        result.kind = wire::event_kind::text;
+        result.data = std::as_bytes(data);
+        result.offset = location.offset;
+        result.non_preferred = location.non_preferred;
+        result.count = data.size();
+        annotate(result);
+        return result;
+    }
+
     /** Translate one accepted native event.
 
         Structural state that does not depend on the consumer (string state

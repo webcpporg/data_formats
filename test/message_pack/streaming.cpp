@@ -38,6 +38,8 @@ std::vector<bytes> fixtures() {
              "c4 00",
              "c0",
              "c3",
+             "94 cc ff cd ff ff ce ff ff ff ff cf ff ff ff ff ff ff ff ff",
+             "94 d0 80 d1 80 00 d2 80 00 00 00 d3 80 00 00 00 00 00 00 00",
              "cf ff ff ff ff ff ff ff ff",
              "d3 80 00 00 00 00 00 00 00",
              "d0 05",

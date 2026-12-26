@@ -276,6 +276,10 @@ void limits_and_syntax() {
     rejected("13:abcdefghijklm", 1, size_limit_exceeded);
     rejected("lleee", 1, depth_limit_exceeded, {.max_depth = 1});
     rejected("10:abcdefghij", 1, digit_limit_exceeded, {.max_length_digits = 1});
+    // Exhaust the span mid-header, mid-payload and just before the next item.
+    for (auto const budget : {2U, 6U, 14U}) {
+        rejected("l10:abcdefghiji0ee", budget, size_limit_exceeded, {.max_document_size = budget});
+    }
     rejected("i-12e", 3, digit_limit_exceeded, {.max_integer_digits = 1});
     rejected("d1:k0:e", 4, token_limit_exceeded, {.max_tokens = 2});
     rejected("l0:0:e", 3, element_limit_exceeded, {.max_array_elements = 1});
@@ -350,6 +354,13 @@ struct stop_on_part : recorder {
     }
 };
 
+struct stop_on_string : recorder {
+    static bool on_bytes(be::byte_view /*unused*/, std::size_t /*unused*/, code& ec) {
+        ec = be::errc::sink_error;
+        return false;
+    }
+};
+
 struct stop_at_end : recorder {
     static bool on_document_end(code& ec) {
         ec = be::errc::sink_error;
@@ -366,6 +377,11 @@ void interruptions() {
     BOOST_TEST(bytes.write_some(true, "5:", 2, ec) == 2 && !ec);
     BOOST_TEST(bytes.write_some(true, "ab", 2, ec) == 2 && ec == be::errc::handler_error);
     BOOST_TEST(bytes.write_some(false, "cde", 3, ec) == 0 && ec == be::errc::handler_error);
+    // A rejection at the end of a complete payload must leave the next item untouched.
+    be::basic_parser<stop_on_string> item({});
+    BOOST_TEST(item.write_some(false, "l2:xyi3ee", 9, ec) == 5 && ec == be::errc::sink_error);
+    BOOST_TEST(item.handler().wire == "l2:" && !item.done());
+    BOOST_TEST(item.write_some(false, "i3ee", 4, ec) == 0 && ec == be::errc::sink_error);
     be::basic_parser<stop_at_end> end({});
     BOOST_TEST(end.write_some(false, "leX", 3, ec) == 2 && ec == be::errc::sink_error &&
                !end.done());
@@ -390,6 +406,7 @@ int main() {
              "d2:ab2:\0\xff"
              "e"sv,
              "li0ei-1ee"sv,
+             "li7e0:2:xye"sv,
              "10:0123456789"sv,
          }) {
         partitions(input);

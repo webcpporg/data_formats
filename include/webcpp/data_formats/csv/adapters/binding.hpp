@@ -200,44 +200,6 @@ errc read_text(std::string_view text, bool_text const& booleans, M& out) {
     }
 }
 
-/** Convert the complete text of a field into the generic event of a leaf.
-
-    The event carries the converted value, so that the shared typed input
-    assigns it with its own exact range and width checks. Text stays text.
-    @tparam M Leaf type of the destination.
-    @param text Unescaped value; a text event borrows it.
-    @param booleans Spellings of bool.
-    @param e Set to the event on success.
-    @return success or the conversion failure.
-*/
-template <leaf_type M>
-errc text_event(std::string_view text, bool_text const& booleans, wire::event& e) {
-    if constexpr (std::same_as<M, std::string>) {
-        e = wire::make_text(text);
-        return errc::success;
-    } else {
-        M value{};
-        if (auto const r = read_text(text, booleans, value); r != errc::success) {
-            return r;
-        }
-        e = {};
-        if constexpr (std::same_as<M, bool>) {
-            e.kind = wire::event_kind::boolean;
-            e.argument = value ? 1 : 0;
-        } else if constexpr (floating_target<M>) {
-            e.kind = wire::event_kind::floating;
-            e.width = sizeof(M) * 8;
-            e.argument = csv::detail::bits_of(value);
-            e.number = static_cast<double>(value);
-        } else if constexpr (std::is_signed_v<M>) {
-            e = wire::make_integer(static_cast<std::int64_t>(value));
-        } else {
-            e = wire::make_unsigned(static_cast<std::uint64_t>(value));
-        }
-        return errc::success;
-    }
-}
-
 /** The text of a leaf.
     @tparam M Leaf type.
     @param value Leaf; a string is borrowed.

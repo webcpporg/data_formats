@@ -225,7 +225,7 @@ class reader {
         payload_ = ++total_;
         state_ = state::integer;
         open_item({event_kind::integer_begin, {}, start_, total_, payload_}, kind::integer);
-        if constexpr (Index) {
+        if constexpr (Index || Structural) {
             if (!error_ && part.size() > 1) {
                 integer(part.subspan(1));
             }
@@ -284,8 +284,8 @@ class reader {
         if (digit(c)) {
             length_ = 0;
             state_ = state::length;
-            if constexpr (Index) {
-                index_string(part);
+            if constexpr (Index || Structural) {
+                read_string(part);
             }
             return;  // the length state consumes the first digit too
         }
@@ -485,7 +485,7 @@ class reader {
 
     // Recognize a bounded canonical prefix without modifying the reader.
     // Longer or malformed prefixes use length() for overflow and diagnostics.
-    std::size_t index_header(byte_view part, std::size_t& size) const noexcept {
+    std::size_t string_header(byte_view part, std::size_t& size) const noexcept {
         auto const& lim = options_.limits;
         auto n = std::to_integer<std::size_t>(part[0]) - '0';
         std::size_t i = 1;
@@ -519,12 +519,12 @@ class reader {
         handler_.scalar(start_, payload_, total_, kind::byte_string, key_);
     }
 
-    // The span is already capped at the document budget. Skip binary payloads
-    // by length. Growth, partial data and inspection keep the normal lifecycle.
-    void index_string(byte_view part) {
-        if (auto const head = index_header(part, length_)) {
+    // The span is already capped at the document budget. The index can
+    // skip payloads. Structural readers must still deliver each fragment.
+    void read_string(byte_view part) {
+        if (auto const head = string_header(part, length_)) {
             part = part.subspan(head);
-            if constexpr (requires { handler_.has_room(); }) {
+            if constexpr (Index && requires { handler_.has_room(); }) {
                 if (length_ <= part.size() && handler_.has_room()) {
                     return index_whole_string(part, head);
                 }
@@ -542,12 +542,18 @@ class reader {
             }
             part = part.subspan(1);
         }
-        if (state_ != state::length) {
-            total_ += (std::min)(length_, part.size());
-            if (length_ <= part.size()) {
-                state_ = state::bytes_end;
-                finish_bytes();
+        if constexpr (Index) {
+            if (state_ != state::length) {
+                total_ += (std::min)(length_, part.size());
+                if (length_ <= part.size()) {
+                    state_ = state::bytes_end;
+                }
             }
+        } else if (state_ == state::payload && !part.empty()) {
+            payload(part);
+        }
+        if (!error_ && state_ == state::bytes_end) {
+            finish_bytes();
         }
     }
 
@@ -572,7 +578,7 @@ class reader {
         }
         switch (state_) {
             case state::value:
-                if constexpr (Index) {
+                if constexpr (Index || Structural) {
                     // A single bounded span can carry several complete values.
                     // Let consume() handle the next budget, EOF or framing boundary.
                     auto const end = total_ + part.size();

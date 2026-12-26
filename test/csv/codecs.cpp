@@ -173,6 +173,46 @@ void round_trip() {
     BOOST_TEST(empty && *empty == "name,length\r\n");
 }
 
+void reuse_records() {
+    test::counting_resource resource;
+    std::pmr::vector<file_entry> out(&resource);
+    out.resize(2);
+    out.front().name.reserve(4096);
+    auto const before = resource.allocations;
+    csv::format const fmt;
+    auto const failed = codecs::decode_into(fmt, "name,length\r\nx,42\r\ny,no\r\n"sv, out);
+    BOOST_TEST(!failed && failed.error() == csv::errc::type_mismatch);
+    constexpr auto reordered = "length,name\r\n123,\"a\"\"b\"\r\n"sv;
+    if (!BOOST_TEST(codecs::decode_into(fmt, reordered, out)) || !BOOST_TEST(out.size() == 1)) {
+        return;
+    }
+    BOOST_TEST_EQ(out.front().name, "a\"b");
+    BOOST_TEST_EQ(out.front().size, 123U);
+    BOOST_TEST(out.front().name.capacity() >= 4096);
+    BOOST_TEST(out.get_allocator().resource() == &resource);
+    BOOST_TEST_EQ(resource.allocations, before);
+    BOOST_TEST(codecs::decode_into(fmt, "name,length\r\n"sv, out));
+    BOOST_TEST(out.empty());
+}
+
+void reset_records() {
+    csv::format const fmt;
+    files rows;
+    csv::parser_for<files> parser(fmt.read.parsing, &rows, fmt.read);
+    boost::system::error_code ec;
+    parser.write_some(true, "name,length\r\nok,1\r\nbad,\"12"sv, ec);
+    BOOST_TEST(!ec && rows.size() == 1);
+    parser.write_some(false, ""sv, ec);
+    BOOST_TEST(ec == csv::errc::unterminated_quote);
+    BOOST_TEST(rows.size() == 1 && rows[0].name == "ok" && rows[0].size == 1);
+    parser.reset();
+    parser.write_some(true, "length,name\r\n4"sv, ec);
+    BOOST_TEST(!ec && rows.empty());
+    parser.write_some(false, "2,new\r\n"sv, ec);
+    BOOST_TEST(!ec && parser.done());
+    BOOST_TEST(rows.size() == 1 && rows[0].name == "new" && rows[0].size == 42);
+}
+
 void reuse_rows() {
     using rows = std::vector<std::vector<std::string>>;
     csv::format const fmt;
@@ -275,6 +315,8 @@ int main() {
     complete_range();
     schema_header();
     round_trip();
+    reuse_records();
+    reset_records();
     reuse_rows();
     reuse_numeric_rows();
     errors_and_options();

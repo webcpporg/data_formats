@@ -120,6 +120,44 @@ inline bool input_failed(Input const& input) noexcept {
     }
 }
 
+/** Split the initial byte of an available head at its physical position. */
+inline header initial_header(std::uint8_t first, std::size_t position) noexcept {
+    header value{};
+    value.start = position;
+    value.type_offset = position;
+    value.payload = position + 1;
+    value.major = first >> 5U;
+    value.additional = first & 0x1fU;
+    value.indefinite = value.additional == 31;
+    return value;
+}
+
+/** Read the argument of a definite head, without allocating a diagnostic.
+    Reject reserved, indefinite and truncated heads. A layered input retains
+    its own first failure for the caller to report.
+*/
+template <class Input>
+inline bool read_definite_argument(Input const& input, header& value) {
+    if (value.additional < 24) {
+        value.argument = value.additional;
+        return true;
+    }
+    if (value.additional > 27) {
+        return false;
+    }
+    const std::size_t count = std::size_t{1} << (value.additional - 24U);
+    if (count > input.size() - value.payload) {
+        return false;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+        value.argument = (value.argument << 8U) | input[value.payload++];
+        if (input_failed(input)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /** Decodes one initial header, leaving leading-tag aggregation to its caller. */
 template <class Traits, class Input>
 inline basic_result<header, Traits> read_wire_header(Input const& input, std::size_t position,
@@ -135,17 +173,10 @@ inline basic_result<header, Traits> read_wire_header(Input const& input, std::si
         return failure<Traits>(errc::size_limit, error_stage::resource, position, position);
     }
     ++state.examined;
-    header value{};
-    value.start = position;
-    value.type_offset = position;
-    value.payload = position + 1;
-    const auto initial = input[position];
+    auto value = initial_header(input[position], position);
     if (auto const* error = input_error<Traits>(input)) {
         return *error;
     }
-    value.major = initial >> 5U;
-    value.additional = initial & 0x1fU;
-    value.indefinite = value.additional == 31;
     if (value.additional >= 28 && value.additional <= 30) {
         return failure<Traits>(errc::reserved_additional_info, error_stage::syntax, position,
                                position);
@@ -155,20 +186,11 @@ inline basic_result<header, Traits> read_wire_header(Input const& input, std::si
             value.major == 7 ? errc::unexpected_break : errc::invalid_indefinite_length,
             error_stage::syntax, position, position);
     }
-    if (value.additional < 24) {
-        value.argument = value.additional;
-    } else if (!value.indefinite) {
-        const std::size_t count = std::size_t{1} << (value.additional - 24U);
-        if (count > input.size() - value.payload) {
-            return failure<Traits>(errc::unexpected_eof, error_stage::syntax, input.size(),
-                                   position);
+    if (!value.indefinite && !read_definite_argument(input, value)) {
+        if (auto const* error = input_error<Traits>(input)) {
+            return *error;
         }
-        for (std::size_t i = 0; i < count; ++i) {
-            value.argument = (value.argument << 8U) | input[value.payload++];
-            if (auto const* error = input_error<Traits>(input)) {
-                return *error;
-            }
-        }
+        return failure<Traits>(errc::unexpected_eof, error_stage::syntax, input.size(), position);
     }
     if (value.major == 7 && value.additional == 24 && value.argument < 32) {
         return failure<Traits>(errc::invalid_simple_value, error_stage::syntax, position, position);

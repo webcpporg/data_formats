@@ -39,6 +39,7 @@ class machine {
         string_end,
         document_end,
         complete,
+        text_error,
     };
 
     /** Explicit bounded container or string state. */
@@ -531,6 +532,106 @@ public:
         reset();
     }
 
+    /** Deliver a definite text payload from a prepared, stable span.
+        A malformed byte suppresses delivery. An incomplete final scalar fails at
+        chunk end, after the typed reader has had its chance to reject the payload.
+        Both errors reach next_event without a second validation pass.
+    */
+    [[nodiscard]] bool take_text(bytes_view input, std::size_t& position, bytes_view& payload,
+                                 event_location& location) {
+        if (phase_ != phase::header || header_used_ != 0 || tags_ != 0 ||
+            position == input.size() || (input[position] >> 5U) != 3 || definite_container_done() ||
+            in_chunks() || work_.examined >= options_.max_items) {
+            return false;
+        }
+        auto next = position + 1;
+        std::size_t size = input[position] & 0x1fU;
+        bool non_preferred = false;
+        if (size >= 24) {
+            auto head = initial_header(input[position], position);
+            if (!read_definite_argument(input, head) ||
+                head.argument > input.size() - head.payload) {
+                return false;
+            }
+            next = head.payload;
+            size = static_cast<std::size_t>(head.argument);
+            non_preferred = !preferred_argument(input, position);
+        }
+        if (size > options_.max_string_bytes || size > input.size() - next) {
+            return false;
+        }
+        auto const data = input.subspan(next, size);
+        utf8_state utf8;
+        auto const checked = utf8.push_span(data);
+        payload = data.empty() ? bytes_view{} : data;
+        location = {
+            .offset = data.empty() ? position : next,
+            .item_offset = position,
+            .non_preferred = non_preferred,
+        };
+        item_start_ = position;
+        header_start_ = position;
+        ++work_.examined;
+        if (checked != size || !utf8.complete()) {
+            failure_ = located(errc::invalid_utf8, error_stage::text, next + checked, position);
+            phase_ = phase::text_error;
+            position = next + checked + (checked != size ? 1U : 0U);
+            offset_ = position;
+            return checked == size;
+        }
+        position = next + size;
+        offset_ = position;
+        complete_value();
+        return true;
+    }
+
+    /** Consume a complete integer with the same header decoder as the parser. */
+    [[nodiscard]] bool take_integer(bytes_view input, std::size_t& position, header& out) {
+        if (phase_ != phase::header || header_used_ != 0 || tags_ != 0 ||
+            position == input.size() || input[position] >= 0x40 || definite_container_done() ||
+            in_chunks() || work_.examined >= options_.max_items) {
+            return false;
+        }
+        auto head = initial_header(input[position], position);
+        if (!read_definite_argument(input, head)) {
+            return false;
+        }
+        head.type = header_kind(head);
+        ++work_.examined;
+        item_start_ = position;
+        header_start_ = position;
+        position = head.payload;
+        offset_ = position;
+        out = head;
+        complete_value();
+        return true;
+    }
+
+    /** Emit an ordinary boundary event for complete short container heads or ends. */
+    next_result next_boundary(bytes_view input, std::size_t& position) {
+        if (phase_ == phase::header && header_used_ == 0 && tags_ == 0 && !in_chunks()) {
+            if (definite_container_done()) {
+                return std::optional<event_type>(close_container());
+            }
+            if (position != input.size() && work_.examined < options_.max_items) {
+                auto const first = input[position];
+                if (first >= 0x80 && first < 0xc0 && (first & 0x1fU) < 24) {
+                    item_start_ = position;
+                    header_start_ = position;
+                    header_bytes_[0] = first;
+                    ++work_.examined;
+                    ++position;
+                    offset_ = position;
+                    auto h = initial_header(first, item_start_);
+                    h.argument = h.additional;
+                    h.type = header_kind(h);
+                    return open_value(h);
+                }
+            }
+        }
+        return next_event(input, position);
+    }
+
     /** Drains zero-byte end events before reporting need_input. */
     next_result next_event(bytes_view input, std::size_t& consumed) {
         for (;;) {
@@ -578,6 +679,7 @@ public:
                         std::in_place, event_kind::document_end,
                         event_location{.offset = offset_, .item_offset = root_origin_});
                 case phase::complete: return std::optional<event_type>{};
+                case phase::text_error: return failure_ ? *failure_ : invalid_state(false);
             }
         }
     }

@@ -45,6 +45,35 @@ public:
     /** The visitor. */
     [[nodiscard]] Visitor const& visitor() const noexcept { return visitor_; }
 
+    /** Deliver a complete definite text string directly to a typed reader. */
+    basic_result<void, Traits> text(bytes_view bytes, event_location location) {
+        if (skipping_ == 0) {
+            auto const event = translator_.text(bytes, location);
+            boost::system::error_code ec;
+            visitor_(event, ec);
+            if (ec) {
+                return translator_.failure(ec, location);
+            }
+            translator_.complete();
+        }
+        return {};
+    }
+
+    /** Deliver one complete integer to the typed reader. */
+    basic_result<void, Traits> integer(bytes_view bytes, cbor::detail::header const& head) {
+        if (skipping_ == 0) {
+            auto const event = translator_.integer(bytes, head);
+            boost::system::error_code ec;
+            visitor_(event, ec);
+            if (ec) {
+                return translator_.failure(
+                    ec, event_location{.offset = head.start, .item_offset = head.start});
+            }
+            translator_.complete();
+        }
+        return {};
+    }
+
     /** Accept one native event. */
     basic_result<event_action, Traits> operator()(basic_event_view<Traits> const& native) {
         using kind = event_kind;
@@ -141,7 +170,7 @@ namespace detail {
 
 /** Parse one complete root of a stable input directly into a destination.
 
-    No index is built: a parser drives a typed_reader. The input must hold
+    The recognizer drives a typed_reader without an index. The input must hold
     exactly one root; trailing bytes are trailing_data at their offset.
     @tparam Traits Fixed storage and diagnostic capacities.
     @tparam T Destination type.
@@ -154,37 +183,50 @@ namespace detail {
 template <class Traits, wire_destination T>
 basic_result<void, Traits> parse_typed(T& out, bytes_view input, read_options options,
                                        wire::project_options projection) {
-    // The streaming parser checks its budget as it consumes bytes. Here the entire
-    // span is known, so reject an oversized input before emitting the first event.
-    if (input.size() > options.max_input_bytes) {
-        return cbor::detail::check_read_options<Traits>(options, input.size());
-    }
     using reader_type = wire::typed_reader<T, wire_binding, true>;
-    wire_parser<reader_type, Traits> parser(
-        wire_handler<reader_type, Traits>(reader_type(out, projection)), options);
+    cbor::detail::machine<Traits> machine(options);
+    if (auto const ready = machine.prepare(input.size()); !ready) {
+        return ready.error();
+    }
+    // Only typed reads of a stable, prepared span can use these shortcuts.
+    // Incremental visitors retain their original stop and resume semantics.
+    reader_type reader(out, projection);
+    wire_consumer<reader_type&, Traits> consumer(reader);
     std::size_t position = 0;
-    for (;;) {
-        auto const progress = parser.write_some(input.subspan(position));
-        if (!progress) {
-            return progress.error();
-        }
-        position += progress->consumed;
-        if (progress->status == parse_status::item_complete) {
-            break;
-        }
-        if (progress->status == parse_status::need_input) {
-            auto const finished = parser.finish();
-            if (!finished) {
-                return finished.error();
+    while (!machine.complete()) {
+        // The initial byte only selects a candidate. The recognizer still owns
+        // boundaries, tags, limits and the complete header grammar.
+        auto const major = position == input.size() ? 7U : input[position] >> 5U;
+        bytes_view text{};
+        event_location location{};
+        if (major == 3 && machine.take_text(input, position, text, location)) {
+            if (auto const status = consumer.text(text, location); !status) {
+                return status.error();
             }
-            break;
+            continue;
+        }
+        cbor::detail::header head{};
+        if (major < 2 && machine.take_integer(input, position, head)) {
+            if (auto const status = consumer.integer(input, head); !status) {
+                return status.error();
+            }
+            continue;
+        }
+        auto const event = machine.next_boundary(input, position);
+        if (!event) {
+            return event.error();
+        }
+        if (!*event) {
+            return machine.unexpected_end();
+        }
+        if (auto const action = consumer(**event); !action) {
+            return action.error();
         }
     }
     if (position != input.size()) {
         return cbor::detail::failure<Traits>(errc::trailing_data, error_stage::syntax, position,
                                              position);
     }
-    auto const& reader = parser.handler().visitor();
     if (!reader.done()) {
         return cbor::detail::failure<Traits>(errc::invalid_state, error_stage::conversion, position,
                                              0);

@@ -84,7 +84,8 @@ conformance fixtures X-01 to X-37).
 
 * Row tables use two levels of Wire sequence storage for rows and cells.
   Direct input can reuse both levels. Incremental parsing publishes only
-  completed rows. Records use `wire::typed_reader`.
+  completed rows. Record tables use Wire sequence storage for rows and
+  visit the selected member through the Wire schema for each field.
 * A record writer receives the resolved names from `begin_record`. A table
   can be empty, so its plan also supplies the names before the first row.
 * `wire::flow::stop` pauses the push parser through an optional handler

@@ -10,6 +10,7 @@
 #include <webcpp/data_formats/bson/config.hpp>
 
 #include <webcpp/data_formats/bson/types.hpp>
+#include <webcpp/data_formats/detail/utf8.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +53,9 @@ public:
         @return The absolute offset of the first bad sequence, if any.
     */
     std::optional<std::size_t> feed(byte_view data, std::size_t base) noexcept {
+        if (need_ == 0 && data_formats::detail::short_ascii(data.data(), data.size())) {
+            return std::nullopt;
+        }
         auto const* p = reinterpret_cast<std::uint8_t const*>(data.data());
         std::size_t const n = data.size();
         std::size_t i = 0;

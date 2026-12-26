@@ -9,6 +9,7 @@
 
 #include <webcpp/data_formats/ubjson/config.hpp>
 
+#include <webcpp/data_formats/detail/utf8.hpp>
 #include <webcpp/data_formats/ubjson/types.hpp>
 
 #include <cstddef>
@@ -88,6 +89,9 @@ public:
         @return Index of the first offending byte in part, or no_error.
     */
     std::size_t feed(byte_view part) noexcept {
+        if (need_ == 0 && data_formats::detail::short_ascii(part.data(), part.size())) {
+            return no_error;
+        }
         auto const* p = reinterpret_cast<unsigned char const*>(part.data());
         std::size_t const n = part.size();
         std::size_t i = 0;
