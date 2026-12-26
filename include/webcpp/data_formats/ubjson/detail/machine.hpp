@@ -17,6 +17,7 @@
 #include <webcpp/data_formats/ubjson/types.hpp>
 #include <webcpp/data_formats/ubjson/workspace.hpp>
 
+#include <boost/config.hpp>
 #include <boost/container/small_vector.hpp>
 #include <boost/system/error_code.hpp>
 
@@ -423,7 +424,7 @@ private:
         return start_length(m, purpose::key);
     }
 
-    outcome start_value(marker m, bool typed, wire::position where) {
+    BOOST_FORCEINLINE outcome start_value(marker m, bool typed, wire::position where) {
         if (!typed && !is_value_marker(m)) {
             if (m == marker::array_end || m == marker::object_end) {
                 return fail(errc::unexpected_close, total_);
@@ -479,7 +480,7 @@ private:
         return have_ == need_ ? byte_view(scratch_.data(), need_) : byte_view{};
     }
 
-    outcome fixed_payload() noexcept {
+    BOOST_FORCEINLINE outcome fixed_payload() noexcept {
         auto const data = take_field();
         if (data.empty()) {
             return starve();
@@ -757,6 +758,15 @@ private:
         return emit();
     }
 
+    void bind(byte_view input, bool final) noexcept {
+        auto const remaining = budget();
+        clamped_ = input.size() > remaining;
+        in_ = input.data();
+        size_ = clamped_ ? remaining : input.size();
+        pos_ = 0;
+        final_ = final;
+    }
+
     step run() {
         for (;;) {
             outcome r;
@@ -792,6 +802,23 @@ public:
         }
     }
 
+    /** Attach one stable final span and apply its document budget once. */
+    machine(byte_view input, limits const& bounds) noexcept : machine(bounds) { bind(input, true); }
+
+    /** Continue on the attached span without replacing the input after each event. */
+    status next() { return run().result; }
+
+    /** Consume the available octets of the attached span, respecting the charged count. */
+    byte_view take_bytes() noexcept {
+        auto const n = take_bytes(avail());
+        if (n == 0) {
+            return {};
+        }
+        byte_view const run(in_ + pos_, n);
+        pos_ += n;
+        return run;
+    }
+
     /** Consume a prefix of a counted uint8 array as one run.
 
         The header already charged every element. Only actual input contributes
@@ -825,12 +852,7 @@ public:
         if (state_ == state::finished) {
             return {.consumed = 0, .result = status::complete};
         }
-        auto const remaining = budget();
-        clamped_ = input.size() > remaining;
-        in_ = input.data();
-        size_ = clamped_ ? remaining : input.size();
-        pos_ = 0;
-        final_ = final;
+        bind(input, final);
         return run();
     }
 

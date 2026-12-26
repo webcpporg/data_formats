@@ -513,6 +513,30 @@ void long_text_error_order() {
                incomplete->path[0].index == 0U);
 }
 
+// A completed destination does not imply that the final native boundary passed.
+void final_root_boundary() {
+    auto const incomplete = hex("61 c2 01");
+    auto const text = refusal<std::string>(incomplete, cbor::errc::invalid_utf8);
+    BOOST_TEST(text && text->stage == cbor::error_stage::text && text->path_size == 0U);
+    BOOST_TEST(text && text->offset == 2U && text->item_offset == 0U);
+    auto const conversion = refusal<int>(incomplete, cbor::errc::type_mismatch);
+    BOOST_TEST(conversion && conversion->stage == cbor::error_stage::conversion);
+    BOOST_TEST(conversion && conversion->offset == 1U && conversion->item_offset == 0U);
+    auto const malformed = refusal<int>(hex("61 ff"), cbor::errc::invalid_utf8);
+    BOOST_TEST(malformed && malformed->offset == 1U && malformed->item_offset == 0U);
+
+    std::optional<cbor::diagnostic> collector;
+    auto const format = cbor::adapters::with_diagnostics(cbor::format(), collector);
+    std::vector<std::byte> bytes;
+    auto const trailing = codecs::decode_into(format, hex("41 ff 01"), bytes);
+    BOOST_TEST(!trailing && trailing.error() == cbor::errc::trailing_data);
+    BOOST_TEST(collector && collector->stage == cbor::error_stage::syntax);
+    BOOST_TEST(collector && collector->offset == 2U && collector->item_offset == 2U);
+    auto const valid = codecs::decode_into(format, hex("5f 41 41 41 42 ff"), bytes);
+    BOOST_TEST(valid && !collector && bytes.size() == 2U);
+    BOOST_TEST(bytes.size() == 2U && bytes[0] == std::byte{0x41} && bytes[1] == std::byte{0x42});
+}
+
 // Exercise every argument width for both integer majors in one typed read.
 void integer_widths() {
     using values = std::vector<std::int64_t>;
@@ -796,6 +820,7 @@ int main() {
     integer_widths();
     malformed_record_keys();
     long_text_error_order();
+    final_root_boundary();
     located_encode_diagnostics();
     static_keys_and_limits();
     dynamic_keys_and_limits();

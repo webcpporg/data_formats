@@ -12,9 +12,12 @@
 #include <webcpp/data_formats/bson/adapters/binding.hpp>
 #include <webcpp/data_formats/bson/basic_parser.hpp>
 #include <webcpp/data_formats/bson/cursor.hpp>
+#include <webcpp/data_formats/bson/detail/machine.hpp>
 #include <webcpp/data_formats/bson/error.hpp>
+#include <webcpp/data_formats/bson/events.hpp>
 #include <webcpp/data_formats/bson/options.hpp>
 #include <webcpp/data_formats/bson/types.hpp>
+#include <webcpp/data_formats/bson/wire_cursor.hpp>
 
 #include <webcpp/wire/event.hpp>
 #include <webcpp/wire/input.hpp>
@@ -29,6 +32,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory_resource>
 #include <optional>
 #include <string_view>
 
@@ -386,8 +390,27 @@ template <adapters::document_destination T>
 void read_complete(T& out, byte_view input, boost::system::error_code& ec,
                    parse_options const& options = parse_options(),
                    wire::project_options mapping = {}) {
-    basic_parser<into_handler<T, true>> p(options, &out, mapping);
-    auto const n = p.write_some(false, input, ec);
+    using bson::detail::step_status;
+    bson::detail::machine decoder(options, std::pmr::get_default_resource());
+    // The recognizer replaces this event on each step. Its payload borrows
+    // the input, which stays valid throughout the conversion.
+    event current;
+    auto const native = [&](code& error) -> event const& {
+        auto const step = decoder.step(input.subspan(decoder.position()), true, current);
+        if (step.status != step_status::event) {
+            error = make_error_code(step.status == step_status::failed ? decoder.error()
+                                                                       : errc::incomplete_document);
+        }
+        return current;
+    };
+    auto const next = [&](bool /*unused*/, code& error) -> wire::event {
+        auto const& n = native(error);
+        if (error) {
+            return {};
+        }
+        return bson::detail::wire_projection(input).current(n, native, error);
+    };
+    wire::read_value<wire_binding>(out, next, ec, mapping);
     if (ec) {
         // A destination can refuse a value before a later malformation is
         // reached: malformed input is reported as such, whatever the destination.
@@ -396,11 +419,9 @@ void read_complete(T& out, byte_view input, boost::system::error_code& ec,
         }
         return;
     }
-    if (n != input.size()) {
+    if (decoder.position() != input.size()) {
         ec = make_error_code(errc::trailing_data);
-        return;
-    }
-    if (!p.done() || !p.handler().done()) {
+    } else if (!decoder.done()) {
         ec = make_error_code(errc::incomplete_document);
     }
 }

@@ -10,6 +10,7 @@
 #include <webcpp/data_formats/bencode/codecs.hpp>
 
 #include <boost/circular_buffer.hpp>
+#include <boost/container/vector.hpp>
 #include <boost/core/lightweight_test.hpp>
 #include <boost/describe.hpp>
 
@@ -184,6 +185,70 @@ void restart() {
     BOOST_TEST(!ec && parser.done() && rows.size() == 1 && rows[0].a == 7 && rows[0].b.empty());
 }
 
+void row_errors() {
+    batch rows;
+    be::parser_for<batch> parser(be::parse_options(), &rows);
+    auto const check = [&](std::string_view wire, std::size_t used, be::errc reason) {
+        for (std::size_t cut = 0; cut <= wire.size(); ++cut) {
+            parser.reset();
+            error_code ec;
+            auto const first = wire.substr(0, cut);
+            auto n = parser.write_some(true, first.data(), first.size(), ec);
+            if (!ec) {
+                auto const rest = wire.substr(cut);
+                n += parser.write_some(false, rest.data(), rest.size(), ec);
+            }
+            BOOST_TEST(n == used && ec == reason && !parser.done() && rows.empty());
+        }
+    };
+    // Reject a wrong length at the colon and a wrong name at the first differing fragment.
+    check("ld2:aaa"sv, 4, be::errc::conversion_failed);
+    check("ld1:xi1eee"sv, 5, be::errc::conversion_failed);
+    check("ld1:ai1eee"sv, 9, be::errc::conversion_failed);
+    check("ld1:ai1e1:b0:1:ci3eee"sv, 15, be::errc::conversion_failed);
+    check("ld1:alee"sv, 6, be::errc::type_mismatch);
+    check("ld1:adeee"sv, 6, be::errc::type_mismatch);
+    check("llee"sv, 2, be::errc::type_mismatch);
+    check("li1ee"sv, 4, be::errc::type_mismatch);
+
+    constexpr auto two = "ld1:ai1e1:b0:ed1:ai2e1:b0:ee"sv;
+    be::format fmt;
+    fmt.limits.max_array_elements = 1;
+    auto const partial = codecs::decode_into(fmt, two, rows);
+    BOOST_TEST(!partial && partial.error() == be::errc::element_limit_exceeded);
+    BOOST_TEST(rows.size() == 1 && rows.front().a == 1);
+}
+
+void reuse_records() {
+    constexpr auto broken = "ld1:ai1e1:b3:abced1:ai32768e1:b0:ee"sv;
+    constexpr auto smaller = "ld1:ai7e1:b3:a\0bee"sv;
+    batch rows(2);
+    rows.reserve(8);
+    rows.front().b.reserve(4096);
+    auto const capacity = rows.capacity();
+
+    auto const failed = codecs::decode_into(be::format(), broken, rows);
+    BOOST_TEST(!failed && failed.error() == be::errc::integer_overflow);
+    if (!BOOST_TEST(codecs::decode_into(be::format(), smaller, rows)) ||
+        !BOOST_TEST(rows.size() == 1)) {
+        return;
+    }
+    BOOST_TEST(rows.front().a == 7 && rows.front().b == "a\0b"sv);
+    BOOST_TEST(rows.front().b.capacity() >= 4096);
+    BOOST_TEST_EQ(rows.capacity(), capacity);
+
+    // A checked sequence reuses its storage while staging each new element.
+    boost::container::vector<model::item> checked;
+    checked.reserve(8);
+    auto const reserved = checked.capacity();
+    auto const partial = codecs::decode_into(be::format(), broken, checked);
+    BOOST_TEST(!partial && partial.error() == be::errc::integer_overflow);
+    BOOST_TEST(checked.size() == 1 && checked.front().a == 1 && checked.front().b == "abc");
+    BOOST_TEST(codecs::decode_into(be::format(), smaller, checked));
+    BOOST_TEST(checked.size() == 1 && checked.front() == rows.front());
+    BOOST_TEST_EQ(checked.capacity(), reserved);
+}
+
 template <class T>
 void refuses(T& rows) {
     constexpr auto wire = "ld1:ai1e1:b0:ed1:ai2e1:b0:ee"sv;
@@ -220,6 +285,8 @@ void cursors() {
 int main() {
     projection();
     restart();
+    row_errors();
+    reuse_records();
     boost::circular_buffer<model::item> bounded(1);
     refuses(bounded);
     BOOST_TEST(bounded.size() == 1 && bounded.front().a == 1);

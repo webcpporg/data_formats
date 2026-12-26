@@ -107,6 +107,34 @@ void complete_input() {
     BOOST_TEST(out.empty());
 }
 
+void nested_input() {
+    // The inner count ends the byte array before the next element starts.
+    auto const packet = hex("4e 5b 23 55 02 5b 24 55 23 55 04 4e 5d 00 ff 5b 24 55 23 55 00 4e");
+    ub::format fmt;
+    std::vector<bytes> arrays(3, bytes(64));
+    auto const* const storage = arrays[0].data();
+    auto const decoded = codecs::decode_into(fmt, packet, arrays);
+    BOOST_TEST(decoded && arrays.size() == 2);
+    if (arrays.size() == 2) {
+        BOOST_TEST(arrays[0] == hex("4e 5d 00 ff"));
+        BOOST_TEST(arrays[0].data() == storage && arrays[1].empty());
+    }
+
+    // Skip a complete nested array, then match the two fields out of declaration order.
+    auto const record =
+        hex("7b 23 55 03 55 01 78 5b 23 55 01 7b 23 55 00 "
+            "55 06 6c 65 6e 67 74 68 55 2a 55 04 6e 61 6d 65 53 55 01 61 4e");
+    file_entry out;
+    auto const closed = codecs::decode_into(fmt, record, out);
+    BOOST_TEST(!closed && closed.error() == ub::errc::unknown_field);
+    fmt.mapping.unknown = webcpp::wire::unknown_keys::ignore;
+    BOOST_TEST(codecs::decode_into(fmt, record, out));
+    BOOST_TEST(out.name == "a" && out.size == 42);
+    auto const truncated = ub::byte_view(record).first(12);
+    auto const failed = codecs::decode_into(fmt, truncated, out);
+    BOOST_TEST(!failed && failed.error() == ub::errc::incomplete);
+}
+
 void exact_outputs() {
     ub::format const fmt;
     manifest const m{.files = {{.name = "demo", .size = 42}}, .tags = {{"k", "v"}}};
@@ -208,6 +236,7 @@ void boundaries() {
 int main() {
     round_trip();
     complete_input();
+    nested_input();
     exact_outputs();
     complete_output();
     boundaries();

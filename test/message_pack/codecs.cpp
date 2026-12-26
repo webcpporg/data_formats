@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -90,6 +91,46 @@ void round_trip() {
         auto const copy = codecs::decode<file_entry>(formats::message_pack, *large);
         BOOST_TEST(copy && *copy == big);
     }
+}
+
+void complete_input() {
+    // A rejected key wins before its malformed value. Ignoring the key
+    // still requires the grammar to validate the entire skipped subtree.
+    auto const malformed = octets(hex("81 a1 78 91 c1"));
+    formats::message_pack_t fmt{};
+    auto const closed = codecs::decode<file_entry>(fmt, malformed);
+    BOOST_TEST(!closed && closed.error() == mp::errc::unknown_field);
+    fmt.mapping.unknown = webcpp::wire::unknown_keys::ignore;
+    auto const skipped = codecs::decode<file_entry>(fmt, malformed);
+    BOOST_TEST(!skipped && skipped.error() == mp::errc::reserved_marker);
+
+    // The next field follows a nested unknown value with two empty containers.
+    auto const extra =
+        octets(hex("83 a6 6c 65 6e 67 74 68 2a a1 78 92 80 91 90"
+                   " a4 6e 61 6d 65 a4 64 65 6d 6f"));
+    auto const result = codecs::decode<file_entry>(fmt, extra);
+    BOOST_TEST(result && *result == model::demo_entry);
+
+    using table = std::vector<std::map<std::int32_t, std::string>>;
+    table out{{{1, "old"}}, {{2, "stale"}}};
+    auto const duplicate = octets(hex("91 82 01 a1 61 cc 01 a1 62"));
+    auto const failed = codecs::decode_into(fmt, duplicate, out);
+    BOOST_TEST(!failed && failed.error() == mp::errc::sink_rejected);
+    auto const valid = octets(hex("91 81 ff a2 6f 6b"));
+    BOOST_TEST(codecs::decode_into(fmt, valid, out));
+    BOOST_TEST((out == table{{{-1, "ok"}}}));
+
+    // A successful root is not a request to examine the next marker.
+    auto suffix = valid;
+    suffix.push_back(0xc1);
+    auto const trailing = codecs::decode_into(fmt, suffix, out);
+    BOOST_TEST(!trailing && trailing.error() == mp::errc::trailing_data);
+    for (std::size_t i = 0; i < valid.size(); ++i) {
+        auto const cut = codecs::decode_into(fmt, std::span(valid).first(i), out);
+        BOOST_TEST(!cut && cut.error() == mp::errc::incomplete);
+    }
+    BOOST_TEST(codecs::decode_into(fmt, valid, out));
+    BOOST_TEST((out == table{{{-1, "ok"}}}));
 }
 
 void exact_outputs() {
@@ -241,6 +282,7 @@ void boundaries() {
 
 int main() {
     round_trip();
+    complete_input();
     exact_outputs();
     complete_output();
     boundaries();

@@ -14,6 +14,7 @@
 #include <webcpp/data_formats/cbor/detail/utf8.hpp>
 #include <webcpp/data_formats/cbor/events.hpp>
 
+#include <boost/config.hpp>
 #include <boost/container/static_vector.hpp>
 
 #include <algorithm>
@@ -532,13 +533,16 @@ public:
         reset();
     }
 
+    // Only the complete-span adapter uses these two shortcuts. Inlining them
+    // lets it consume the decoded header or payload without passing it back
+    // through a second stack frame.
     /** Deliver a definite text payload from a prepared, stable span.
         A malformed byte suppresses delivery. An incomplete final scalar fails at
         chunk end, after the typed reader has had its chance to reject the payload.
         Both errors reach next_event without a second validation pass.
     */
-    [[nodiscard]] bool take_text(bytes_view input, std::size_t& position, bytes_view& payload,
-                                 event_location& location) {
+    [[nodiscard]] BOOST_FORCEINLINE bool take_text(bytes_view input, std::size_t& position,
+                                                   bytes_view& payload, event_location& location) {
         if (phase_ != phase::header || header_used_ != 0 || tags_ != 0 ||
             position == input.size() || (input[position] >> 5U) != 3 || definite_container_done() ||
             in_chunks() || work_.examined >= options_.max_items) {
@@ -586,7 +590,8 @@ public:
     }
 
     /** Consume a complete integer with the same header decoder as the parser. */
-    [[nodiscard]] bool take_integer(bytes_view input, std::size_t& position, header& out) {
+    [[nodiscard]] BOOST_FORCEINLINE bool take_integer(bytes_view input, std::size_t& position,
+                                                      header& out) {
         if (phase_ != phase::header || header_used_ != 0 || tags_ != 0 ||
             position == input.size() || input[position] >= 0x40 || definite_container_done() ||
             in_chunks() || work_.examined >= options_.max_items) {

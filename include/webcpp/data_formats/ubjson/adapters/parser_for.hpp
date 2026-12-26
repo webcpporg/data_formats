@@ -21,6 +21,7 @@
 #include <webcpp/wire/project.hpp>
 
 #include <boost/assert/source_location.hpp>
+#include <boost/config.hpp>
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
 
@@ -33,6 +34,36 @@
 // NOLINTBEGIN(readability-trailing-comma)
 namespace webcpp::data_formats::ubjson::adapters::detail {
 
+/** Borrow each event until the reader asks for the next one. */
+struct typed_source {
+    /** The same recognizer used for streaming input. */
+    ubjson::detail::machine decoder;
+
+    /** Project one event, including a byte run when the destination permits it. */
+    BOOST_FORCEINLINE wire::event operator()(bool accepts_bytes, boost::system::error_code& error) {
+        if (accepts_bytes) {
+            auto const data = decoder.take_bytes();
+            if (!data.empty()) {
+                auto block = wire::make_bytes(data);
+                block.where = wire::position::element;
+                block.offset = decoder.offset() - data.size();
+                block.depth = static_cast<std::uint32_t>(decoder.depth());
+                return block;
+            }
+        }
+        for (;;) {
+            if (decoder.next() != ubjson::detail::machine::status::event) {
+                error = decoder.failed() ? decoder.error() : make_error_code(errc::incomplete);
+                return {};
+            }
+            auto const& e = decoder.current();
+            if (e.kind != event_kind::noop) {
+                return e.to_wire();
+            }
+        }
+    }
+};
+
 /** Read exactly one root into the destination supplied by Codecs. */
 template <adapters::destination T>
 void read_complete(T& out, byte_view input, boost::system::error_code& ec,
@@ -40,38 +71,15 @@ void read_complete(T& out, byte_view input, boost::system::error_code& ec,
     // A final input never produces partial text, so no event needs buffering.
     // Keep all grammar, byte budgets and counted ends in the same machine.
     using ubjson::detail::machine;
-    machine decoder(options.limits);
-    wire::typed_reader<T, input_binding, true> reader(out, projection);
-    ec.clear();
-    while (!decoder.done() && !reader.done()) {
-        auto const n = reader.accepts_bytes() ? decoder.take_bytes(input.size()) : 0;
-        if (n != 0) {
-            auto block = wire::make_bytes(input.first(n));
-            block.where = wire::position::element;
-            block.offset = decoder.offset() - n;
-            block.depth = static_cast<std::uint32_t>(decoder.depth());
-            reader(block, ec);
-            input = input.subspan(n);
-        } else {
-            auto const step = decoder.next(input, true);
-            if (step.result != machine::status::event) {
-                ec = decoder.failed() ? decoder.error() : make_error_code(errc::incomplete);
-                return;
-            }
-            input = input.subspan(step.consumed);
-            auto const& e = decoder.current();
-            if (e.kind == event_kind::noop) {
-                continue;
-            }
-            reader(e.to_wire(), ec);
-        }
-        if (ec) {
-            return;
-        }
+    typed_source next{machine(input, options.limits)};
+    wire::read_value<input_binding>(out, next, ec, projection);
+    if (ec) {
+        return;
     }
+    input = input.subspan(next.decoder.offset());
     if (ubjson::detail::leading_noops(input) != input.size()) {
         ec = make_error_code(errc::trailing_data);
-    } else if (!decoder.done() || !reader.done()) {
+    } else if (!next.decoder.done()) {
         ec = make_error_code(errc::incomplete);
     }
 }

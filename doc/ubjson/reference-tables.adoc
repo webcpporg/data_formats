@@ -114,8 +114,8 @@ an encoder writing into a `span_sink` allocate nothing.
 |`parse_view` |no |index |yes (`diagnostic`) |`result::value()` |no
 |`encoder` |not applicable |frames |no |no (results) |`event_writer`
 |`serializer` |any output split |one operation |no |`read(data, n)` |no
-|`codecs::decode_into` |no (`parser_for`: yes) |destination |`parser_for::error_offset()` for fragments |result |through `typed_reader`
+|`codecs::decode_into` |no (`parser_for`: yes) |destination |`parser_for::error_offset()` for fragments |result |through `read_value`
 |`adapters::project` |no |destination |no |yes |no
 |`codecs::encode` |not applicable |result |no |result |no
-|`codecs::decode<T>` |no |result |no |result |through `typed_reader`
+|`codecs::decode<T>` |no |result |no |result |through `read_value`
 |===

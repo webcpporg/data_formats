@@ -52,10 +52,11 @@ floats never to integers (`type_mismatch`). A NaN keeps its payload; a
 === Reading
 
 `codecs::decode_into(fmt, input, out)` reads exactly one root, optionally surrounded
-by no-op bytes. The recognizer passes values directly to `wire::typed_reader`
+by no-op bytes. For a complete buffer, `wire::read_value` requests events from
+the recognizer as each record or sequence needs them. It fills the destination
 without building an index or an intermediate value. For input that arrives in
-pieces, `parser_for<T>` drives the same recognizer through
-`adapters::wire_handler`. Reset the parser to read another root into the
+pieces, `parser_for<T>` uses the same recognizer with `adapters::wire_handler`
+and a resumable `wire::typed_reader`. Reset the parser to read another root into the
 same destination.
 
 [source,cpp]

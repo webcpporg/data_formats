@@ -279,6 +279,10 @@ int main() {
         },
         "d0:i18446744073709551615e3:k\0\xff"
         "i-9223372036854775808ee"sv);
+    // A nested list uses the same empty and binary record keys.
+    round_trip(std::vector<std::vector<model::limits>>{{{.low = -5, .high = 9}}, {}},
+               "lld0:i9e3:k\0\xff"
+               "i-5eeelee"sv);
     round_trip(std::string("a\0b", 3), "3:a\0b"sv);
     round_trip(-42, "i-42e");
     using table = std::map<std::string, std::vector<int>, std::greater<>>;

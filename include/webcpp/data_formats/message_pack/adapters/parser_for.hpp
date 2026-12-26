@@ -11,11 +11,14 @@
 
 #include <webcpp/data_formats/message_pack/adapters/binding.hpp>
 #include <webcpp/data_formats/message_pack/basic_parser.hpp>
+#include <webcpp/data_formats/message_pack/detail/machine.hpp>
 #include <webcpp/data_formats/message_pack/error.hpp>
 #include <webcpp/data_formats/message_pack/events.hpp>
 #include <webcpp/data_formats/message_pack/options.hpp>
 #include <webcpp/data_formats/message_pack/types.hpp>
 
+#include <webcpp/wire/event.hpp>
+#include <webcpp/wire/input.hpp>
 #include <webcpp/wire/project.hpp>
 
 #include <boost/assert/source_location.hpp>
@@ -108,21 +111,27 @@ template <text_policy Text = text_policy::utf8, adapters::wire_destination<Text>
 void read_complete(T& out, byte_view input, boost::system::error_code& ec,
                    parse_options const& options = parse_options(),
                    wire::project_options mapping = {}) {
-    basic_parser<into_handler<T, Text, true>> parser(options, &out, mapping);
-    auto const used = parser.write_some(false, input, ec);
+    using message_pack::detail::outcome;
+    message_pack::detail::machine decoder(options);
+    auto next = [&](bool /*unused*/, boost::system::error_code& error) -> wire::event {
+        // Container ends can arrive with no input left.
+        auto const step = decoder.next(input, true);
+        if (step.what != outcome::event) {
+            error =
+                make_error_code(step.what == outcome::failed ? decoder.error() : errc::incomplete);
+            return {};
+        }
+        input = input.subspan(step.consumed);
+        return decoder.current().to_wire();
+    };
+    wire::read_value<basic_binding<Text>>(out, next, ec, mapping);
     if (ec) {
         return;
     }
-    if (!parser.done()) {
+    if (!decoder.complete()) {
         ec = make_error_code(errc::incomplete);
-        return;
-    }
-    if (used != input.size()) {
+    } else if (!input.empty()) {
         ec = make_error_code(errc::trailing_data);
-        return;
-    }
-    if (!parser.handler().done()) {
-        ec = make_error_code(errc::invalid_state);
     }
 }
 

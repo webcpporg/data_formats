@@ -45,12 +45,15 @@ include::{examples}/message_pack/manifest.cpp[tag=schema,indent=0]
 [#message_pack-mapping-operations]
 === Operations
 
-* `codecs::encode(fmt, value)` writes the complete root through the pull
-  serializer. Use `serializer` or `basic_serializer<Text>` for caller buffers
-  of any size, and `adapters::write(encoder, value)` for a chosen encoder.
-* `codecs::decode_into(fmt, input, out)` decodes exactly one root
-  straight into the destination, with no index: the recognizer drives
-  `wire::typed_reader`. `parser_for<T>` does the same from fragments.
+* `codecs::encode(fmt, value)` measures the complete root and writes it
+  directly into the checked span. Use `serializer` or `basic_serializer<Text>`
+  for caller buffers of any size, and `adapters::write(encoder, value)` for
+  a chosen encoder.
+* `codecs::decode_into(fmt, input, out)` reads exactly one root into
+  the destination. `wire::read_value` requests events from the MessagePack
+  recognizer as it fills each field or element. No index is built.
+  For fragmented input, `parser_for<T>` drives `wire::typed_reader` from
+  the same recognizer.
 * `adapters::project(view, out, ec, mapping)` converts any value of a document
   without reparsing it.
 * `adapters::typed_reader<T>` is the Wire visitor itself, for `wire::drive`
@@ -90,8 +93,9 @@ include::{examples}/message_pack/manifest.cpp[tag=errors,indent=0]
 ----
 
 A failed `codecs::decode_into` can leave a partly updated record.
-A sequence or map receives complete elements one at a time, so a failure
-can leave a prefix. A container that refuses an element,
+When reusing a `std::vector`, a failure can leave a partly updated element
+and an old suffix. Other sequences and maps can retain a prefix of complete
+entries. A container that refuses an element,
 such as a Boost.MultiIndex container whose unique index holds an equivalent
 key, or a map that already holds the key, is reported as `sink_rejected`.
 

@@ -314,6 +314,9 @@ void wire_drive() {
         k.next(ec);
     }
     require(BOOST_TEST_EQ(ke.size(), 10u));
+    // A compound value retains its first byte after reading the final component.
+    BOOST_TEST_EQ(ke[2].offset, 7u);
+    BOOST_TEST_EQ(ke[4].offset, 19u);
     // The regex's native data is its exact encoding: both cstrings.
     BOOST_TEST_EQ(ke[2].subtype, 0x0b);
     BOOST_TEST_EQ(to_hex(ke[2].data), to_hex(cat({cstr("^ab\xc3\xa9"), cstr("ix")})));
@@ -328,6 +331,8 @@ void wire_drive() {
     s.next(ec);
     BOOST_TEST(s.current().kind == wire::event_kind::native);
     BOOST_TEST_EQ(s.current().subtype, 0x0f);
+    BOOST_TEST_EQ(s.current().offset, 7u);
+    BOOST_TEST(s.native().current().kind == event_kind::code_with_scope_end);
     s.next(ec);
     BOOST_TEST(s.current().kind == wire::event_kind::text);
     BOOST_TEST_EQ(wire::as_text(s.current().data), "z");
@@ -345,12 +350,13 @@ void wire_drive() {
     sk.next(ec);
     BOOST_TEST(sk.current().where == wire::position::root);
 
-    // Errors reach the generic algorithm.
-    auto const bad = broken_fixtures()[9].input;
-    bson::wire_cursor e(bad, ec);
-    key_printer none;
-    BOOST_TEST(wire::drive(e, none, ec) == wire::drive_status::failed);
-    BOOST_TEST(ec == broken_fixtures()[9].code);
+    // Errors reach the generic algorithm, including failures inside a scope.
+    for (auto const& bad : broken_fixtures()) {
+        bson::wire_cursor e(bad.input, ec);
+        key_printer none;
+        BOOST_TEST(wire::drive(e, none, ec) == wire::drive_status::failed);
+        BOOST_TEST(ec == bad.code);
+    }
 }
 
 }  // namespace

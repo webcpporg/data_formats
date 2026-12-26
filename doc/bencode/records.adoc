@@ -117,14 +117,22 @@ dynamic keys for each open map. Static field names need no fragment buffer.
 An application `bencode_cursor` overload selects a custom root traversal.
 Nested members of the automatic traversal follow their described schema.
 
-Keep the destination alive and separate from the input. Direct parsing clears
-a root collection at document start and commits each complete entry. Use
-`codecs::decode_into(bencode::format{}, input, out)` to reuse a destination.
-After a failure it can hold a partial update, including a full record if
-trailing bytes were detected. Use `codecs::decode<T>` and publish the
-result only on success when updates must be atomic.
+Keep the destination alive and separate from the input. A Bencode list
+does not carry its element count. If the application knows a useful bound,
+it can reserve space in a vector before calling
+`codecs::decode_into(bencode::format{}, input, out)`. The decoder can use
+that capacity again on the next call. For a `std::vector` of records it
+can also update existing records in place and remove unused records when
+the list ends.
+
+A failed read can leave a partial update or an old suffix. Even a complete
+record can remain after a trailing-data error. Retry with the same destination,
+or use `codecs::decode<T>` and publish the result only on success when updates
+must be atomic.
+
 For fragments use `parser_for<T>` and check both framing and completion.
-To reuse an existing index, `adapters::project` maps a canonical subtree.
+It clears a root collection at document start and publishes each complete
+entry. To reuse an existing index, `adapters::project` maps a canonical subtree.
 
 [#bencode-pull]
 === Drain a serializer

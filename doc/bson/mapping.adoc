@@ -48,7 +48,8 @@ a repeated one `duplicate_key`. A repeated name read into a unique map, or
 an element a container refuses (a unique index, a full container), is
 `sink_rejected`: reported, never discarded. For a map, a failure can leave a prefix
 of complete entries. A record can be partly updated after a failed
-`codecs::decode_into`. Use `codecs::decode<T>` for a fresh result.
+`codecs::decode_into`. A reused `std::vector` member can retain a partly
+updated element and an old suffix. Use `codecs::decode<T>` for a fresh result.
 
 [#bson-mapping-operations]
 === Operations
@@ -56,8 +57,8 @@ of complete entries. A record can be partly updated after a failed
 [cols="2,4",options="header"]
 |===
 |Operation |What it does
-|`codecs::decode_into(fmt, input, out)` |Strict single document, decoded straight into `out` by the push parser driving a `wire::typed_reader`: no index, no copy of the document. Malformed input is reported as malformed even when the destination refused an earlier value.
-|`parser_for<T>` |The same typed reading fed in fragments of any size; `reset()` readies it for the next root after a success or any failure.
+|`codecs::decode_into(fmt, input, out)` |Reads one complete document into `out`. `wire::read_value` requests events from the BSON recognizer without building an index or copying the document. A malformed document or trailing bytes take precedence over an earlier mapping failure.
+|`parser_for<T>` |Drives `wire::typed_reader` from fragments of any size and stops at the first refusal. Call `reset()` to read the next root after success or failure.
 |`parse_view(input)` and `adapters::project(value, out, ec)` |Navigate a validated index, then convert any value of it, without reparsing.
 |`codecs::encode(fmt, value)` |The complete document with its lengths patched in place.
 |`serializer` |The pull serializer, for caller buffers.
@@ -104,7 +105,7 @@ include::{examples}/bson/mapping.expected[]
 |===
 
 A code with scope is one native event; its code and scope are still
-validated. From the typed parser, fixed-width native values carry their
+validated. From the streaming parser, fixed-width native values carry their
 payload, which the native leaves read, and regex, DBPointer, JavaScript,
 symbol and code with scope carry no data because no leaf reads them.
 

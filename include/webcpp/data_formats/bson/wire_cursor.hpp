@@ -27,40 +27,18 @@
 
 namespace webcpp::data_formats::bson {
 
-/** A thin adapter presenting a BSON cursor as a wire::event_cursor.
+namespace detail {
 
-    It owns a native cursor and maps each BSON value to one generic event,
-    with full information:
-
-    | BSON | wire::event |
-    |---|---|
-    | document, array | begin_map / end_map, begin_array / end_array (no count) |
-    | element name | text at a key position |
-    | string | text |
-    | int32, int64 | integer, with the type byte (0x10 or 0x12) in `subtype` |
-    | double | floating, width 64, raw bits in `argument` |
-    | boolean, null, undefined | boolean, null, undefined |
-    | binary subtype 0x00 | bytes |
-    | binary of another subtype | extension: subtype in `subtype`, data in `data` (inner payload for 0x02) |
-    | every other type | native: type byte in `subtype`, the value's exact encoding in `data` |
-
-    A code with scope becomes one native event; its scope is still
-    validated. `offset` is the value's (or key's) first byte. The native
-    cursor stays on the last native event of the current value.
-*/
-class wire_cursor {
-    using code = boost::system::error_code;
-
-    bson::cursor native_;
-    wire::position_tracker track_;
-    wire::event current_{};
+/** Project one complete BSON value without tracking its path a second time. */
+class wire_projection {
+    byte_view input_;
 
     [[nodiscard]] byte_view slice(std::size_t from, std::size_t to) const noexcept {
-        return native_.input().subspan(from, to - from);
+        return input_.subspan(from, to - from);
     }
 
     [[nodiscard]] std::size_t end_of(byte_view data) const noexcept {
-        return static_cast<std::size_t>(data.data() - native_.input().data()) + data.size();
+        return static_cast<std::size_t>(data.data() - input_.data()) + data.size();
     }
 
     static wire::event native_event(element_type t, byte_view encoding) noexcept {
@@ -96,27 +74,53 @@ class wire_cursor {
         }
     }
 
-    /** Map the native current event, consuming the rest of a compound value. */
-    void load(code& ec) {
-        if (native_.done()) {
-            return;
+    /** Copy the header before next() replaces the current native event. */
+    template <class Next>
+    [[nodiscard]] wire::event compound(event const& header, Next& next,
+                                       boost::system::error_code& ec) const {
+        auto const n = header;
+        if (n.kind != event_kind::code_with_scope_begin) {
+            auto const& last = next(ec);
+            if (ec) {
+                return {};
+            }
+            auto const end =
+                end_of(last.data) + static_cast<std::size_t>(n.type == element_type::regex);
+            return native_event(n.type, slice(n.offset, end));
         }
-        auto const n = native_.current();
+        // Validate the code and the scope, stopping on the matching end.
+        for (;;) {
+            auto const& last = next(ec);
+            if (ec) {
+                return {};
+            }
+            if (last.kind == event_kind::code_with_scope_end && last.depth == n.depth) {
+                return native_event(n.type, slice(n.offset, n.offset + n.length));
+            }
+        }
+    }
+
+public:
+    /** Borrow the complete input for the duration of the projection. */
+    explicit wire_projection(byte_view input) noexcept : input_(input) {}
+
+    /** Map the native current event, consuming the rest of a compound value. */
+    template <class Next>
+    [[nodiscard]] wire::event current(event const& n, Next& next,
+                                      boost::system::error_code& ec) const {
         wire::event w{};
         switch (n.kind) {
             case event_kind::document_begin: w.kind = wire::event_kind::begin_map; break;
             case event_kind::document_end: w.kind = wire::event_kind::end_map; break;
             case event_kind::array_begin: w.kind = wire::event_kind::begin_array; break;
             case event_kind::array_end: w.kind = wire::event_kind::end_array; break;
-            case event_kind::key: w = wire::make_text(n.text()); break;
-            case event_kind::scalar: w = scalar(n); break;
+            case event_kind::key: return wire::make_text(n.text());
+            case event_kind::scalar: return scalar(n);
             case event_kind::text:
                 if (n.type == element_type::string) {
-                    w = wire::make_text(n.text());
-                } else {
-                    w = native_event(n.type, slice(n.offset, n.offset + 4 + n.length + 1));
+                    return wire::make_text(n.text());
                 }
-                break;
+                return native_event(n.type, slice(n.offset, n.offset + 4 + n.length + 1));
             case event_kind::binary:
                 if (n.subtype == binary_subtype::generic) {
                     w = wire::make_bytes(n.data);
@@ -128,36 +132,62 @@ class wire_cursor {
                 }
                 break;
             case event_kind::regex_pattern:
-            case event_kind::db_pointer_namespace: {
-                native_.next(ec);
-                if (ec) {
-                    return;
-                }
-                w = native_event(
-                    n.type,
-                    slice(n.offset, end_of(native_.current().data) +
-                                        static_cast<std::size_t>(n.type == element_type::regex)));
-                break;
-            }
-            case event_kind::code_with_scope_begin: {
-                // Validate the code and the scope, stopping on the matching end.
-                do {
-                    native_.next(ec);
-                    if (ec) {
-                        return;
-                    }
-                } while (native_.current().kind != event_kind::code_with_scope_end ||
-                         native_.current().depth != n.depth);
-                w = native_event(n.type, slice(n.offset, n.offset + n.length));
-                break;
-            }
+            case event_kind::db_pointer_namespace:
+            case event_kind::code_with_scope_begin: return compound(n, next, ec);
             default:
                 // A regex_options, db_pointer_id, code_with_scope_end or scope
                 // event is consumed with the value it completes.
                 ec = make_error_code(errc::invalid_state);
-                return;
+                return {};
         }
-        w.offset = n.offset;
+        return w;
+    }
+};
+
+}  // namespace detail
+
+/** A thin adapter presenting a BSON cursor as a wire::event_cursor.
+
+    It owns a native cursor and maps each BSON value to one generic event,
+    with full information:
+
+    | BSON | wire::event |
+    |---|---|
+    | document, array | begin_map / end_map, begin_array / end_array (no count) |
+    | element name | text at a key position |
+    | string | text |
+    | int32, int64 | integer, with the type byte (0x10 or 0x12) in `subtype` |
+    | double | floating, width 64, raw bits in `argument` |
+    | boolean, null, undefined | boolean, null, undefined |
+    | binary subtype 0x00 | bytes |
+    | binary of another subtype | extension: subtype in `subtype`, data in `data` (inner payload for 0x02) |
+    | every other type | native: type byte in `subtype`, the value's exact encoding in `data` |
+
+    A code with scope becomes one native event; its scope is still
+    validated. `offset` is the value's (or key's) first byte. The native
+    cursor stays on the last native event of the current value.
+*/
+class wire_cursor {
+    using code = boost::system::error_code;
+
+    bson::cursor native_;
+    wire::position_tracker track_;
+    wire::event current_{};
+
+    void load(code& ec) {
+        if (native_.done()) {
+            return;
+        }
+        auto const next = [&](code& error) {
+            native_.next(error);
+            return error ? event{} : native_.current();
+        };
+        auto const offset = native_.current().offset;
+        auto w = detail::wire_projection(native_.input()).current(native_.current(), next, ec);
+        if (ec) {
+            return;
+        }
+        w.offset = offset;
         track_.annotate(w);
         current_ = w;
     }

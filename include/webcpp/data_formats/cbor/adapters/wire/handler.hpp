@@ -13,14 +13,17 @@
 #include <webcpp/data_formats/cbor/adapters/wire/events.hpp>
 #include <webcpp/data_formats/cbor/detail/event_receiver.hpp>
 #include <webcpp/data_formats/cbor/detail/header.hpp>
+#include <webcpp/data_formats/cbor/detail/machine.hpp>
 #include <webcpp/data_formats/cbor/parser.hpp>
 
+#include <webcpp/wire/input.hpp>
 #include <webcpp/wire/project.hpp>
 #include <webcpp/wire/visitor.hpp>
 
 #include <boost/system/error_code.hpp>
 
 #include <cstddef>
+#include <optional>
 #include <type_traits>
 #include <utility>
 
@@ -44,35 +47,6 @@ public:
 
     /** The visitor. */
     [[nodiscard]] Visitor const& visitor() const noexcept { return visitor_; }
-
-    /** Deliver a complete definite text string directly to a typed reader. */
-    basic_result<void, Traits> text(bytes_view bytes, event_location location) {
-        if (skipping_ == 0) {
-            auto const event = translator_.text(bytes, location);
-            boost::system::error_code ec;
-            visitor_(event, ec);
-            if (ec) {
-                return translator_.failure(ec, location);
-            }
-            translator_.complete();
-        }
-        return {};
-    }
-
-    /** Deliver one complete integer to the typed reader. */
-    basic_result<void, Traits> integer(bytes_view bytes, cbor::detail::header const& head) {
-        if (skipping_ == 0) {
-            auto const event = translator_.integer(bytes, head);
-            boost::system::error_code ec;
-            visitor_(event, ec);
-            if (ec) {
-                return translator_.failure(
-                    ec, event_location{.offset = head.start, .item_offset = head.start});
-            }
-            translator_.complete();
-        }
-        return {};
-    }
 
     /** Accept one native event. */
     basic_result<event_action, Traits> operator()(basic_event_view<Traits> const& native) {
@@ -168,10 +142,116 @@ using wire_parser = basic_parser<wire_handler<Visitor, Traits>, Traits>;
 
 namespace detail {
 
+/** Supply generic events from a prepared span until one typed root is complete. */
+template <class Traits>
+class typed_source {
+    cbor::detail::machine<Traits> machine_;
+    bytes_view input_;
+    std::size_t position_{};
+    event_translator<Traits> translator_{};
+    event_location location_{};
+    std::optional<basic_diagnostic<Traits>> failure_{};
+    std::optional<wire::event_kind> pending_{};
+    bool partial_{};
+
+    wire::event fail(basic_diagnostic<Traits> const& error, boost::system::error_code& ec) {
+        failure_ = error;
+        ec = error.code;
+        return {};
+    }
+
+    wire::event offer(wire::event event) {
+        pending_ = event.kind;
+        partial_ = event.partial;
+        return event;
+    }
+
+    wire::event end(boost::system::error_code& ec, bool required) {
+        if (position_ != input_.size()) {
+            return fail(cbor::detail::failure<Traits>(errc::trailing_data, error_stage::syntax,
+                                                      position_, position_),
+                        ec);
+        }
+        if (required) {
+            return fail(cbor::detail::failure<Traits>(errc::invalid_state, error_stage::conversion,
+                                                      position_, 0),
+                        ec);
+        }
+        return {};
+    }
+
+    wire::event advance(boost::system::error_code& ec, bool required) {
+        // The next request acknowledges the previous event. Until then a
+        // conversion failure needs the path of that event, including map side.
+        if (pending_) {
+            translator_.commit({.kind = *pending_, .partial = partial_});
+        }
+        for (;;) {
+            // The initial byte only selects a candidate. The recognizer still
+            // owns boundaries, tags, limits and the complete header grammar.
+            auto const major = position_ == input_.size() ? 7U : input_[position_] >> 5U;
+            bytes_view text{};
+            if (major == 3 && machine_.take_text(input_, position_, text, location_)) {
+                return offer(translator_.text(text, location_));
+            }
+            cbor::detail::header head{};
+            if (major < 2 && machine_.take_integer(input_, position_, head)) {
+                location_ = {.offset = head.start, .item_offset = head.start};
+                return offer(translator_.integer(input_, head));
+            }
+            auto const native = machine_.next_boundary(input_, position_);
+            if (!native) {
+                return fail(native.error(), ec);
+            }
+            if (!*native) {
+                return fail(machine_.unexpected_end(), ec);
+            }
+            if (auto const event = translator_.translate(**native)) {
+                location_ = (**native).location();
+                // A final string event can point back to the head or break.
+                location_.offset = static_cast<std::size_t>(event->offset);
+                return offer(*event);
+            }
+            if (machine_.complete()) {
+                return end(ec, required);
+            }
+        }
+    }
+
+public:
+    /** Bind a reader to a complete input. */
+    typed_source(bytes_view input, read_options options) : machine_(options), input_(input) {}
+
+    /** Check the options and input size before touching a destination. */
+    basic_result<void, Traits> prepare() { return machine_.prepare(input_.size()); }
+
+    /** Pull one event. CBOR distinguishes byte strings from arrays on the wire. */
+    wire::event operator()(bool /*accepts_bytes*/, boost::system::error_code& ec) {
+        return advance(ec, true);
+    }
+
+    /** Resolve the first failure or validate the final native boundaries. */
+    basic_result<void, Traits> finish(boost::system::error_code ec) {
+        if (ec) {
+            return failure_ ? *failure_ : translator_.failure(ec, location_);
+        }
+        // A final payload can complete the destination before the recognizer
+        // checks its UTF-8 boundary and delivers the end of the document.
+        advance(ec, false);
+        if (failure_) {
+            return *failure_;
+        }
+        if (!machine_.complete()) {
+            return translator_.failure(errc::invalid_state, location_);
+        }
+        return {};
+    }
+};
+
 /** Parse one complete root of a stable input directly into a destination.
 
-    The recognizer drives a typed_reader without an index. The input must hold
-    exactly one root; trailing bytes are trailing_data at their offset.
+    Wire pulls events from the recognizer without an index. The input must
+    hold exactly one root. Any trailing bytes are rejected at their offset.
     @tparam Traits Fixed storage and diagnostic capacities.
     @tparam T Destination type.
     @param out Destination that can be partially updated on failure.
@@ -183,55 +263,13 @@ namespace detail {
 template <class Traits, wire_destination T>
 basic_result<void, Traits> parse_typed(T& out, bytes_view input, read_options options,
                                        wire::project_options projection) {
-    using reader_type = wire::typed_reader<T, wire_binding, true>;
-    cbor::detail::machine<Traits> machine(options);
-    if (auto const ready = machine.prepare(input.size()); !ready) {
+    typed_source<Traits> source(input, options);
+    if (auto const ready = source.prepare(); !ready) {
         return ready.error();
     }
-    // Only typed reads of a stable, prepared span can use these shortcuts.
-    // Incremental visitors retain their original stop and resume semantics.
-    reader_type reader(out, projection);
-    wire_consumer<reader_type&, Traits> consumer(reader);
-    std::size_t position = 0;
-    while (!machine.complete()) {
-        // The initial byte only selects a candidate. The recognizer still owns
-        // boundaries, tags, limits and the complete header grammar.
-        auto const major = position == input.size() ? 7U : input[position] >> 5U;
-        bytes_view text{};
-        event_location location{};
-        if (major == 3 && machine.take_text(input, position, text, location)) {
-            if (auto const status = consumer.text(text, location); !status) {
-                return status.error();
-            }
-            continue;
-        }
-        cbor::detail::header head{};
-        if (major < 2 && machine.take_integer(input, position, head)) {
-            if (auto const status = consumer.integer(input, head); !status) {
-                return status.error();
-            }
-            continue;
-        }
-        auto const event = machine.next_boundary(input, position);
-        if (!event) {
-            return event.error();
-        }
-        if (!*event) {
-            return machine.unexpected_end();
-        }
-        if (auto const action = consumer(**event); !action) {
-            return action.error();
-        }
-    }
-    if (position != input.size()) {
-        return cbor::detail::failure<Traits>(errc::trailing_data, error_stage::syntax, position,
-                                             position);
-    }
-    if (!reader.done()) {
-        return cbor::detail::failure<Traits>(errc::invalid_state, error_stage::conversion, position,
-                                             0);
-    }
-    return {};
+    boost::system::error_code ec;
+    wire::read_value<wire_binding>(out, source, ec, projection);
+    return source.finish(ec);
 }
 
 }  // namespace detail

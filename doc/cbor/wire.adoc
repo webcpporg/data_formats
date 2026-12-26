@@ -37,11 +37,15 @@ needs a resumable traversal. Both preserve the same ordering and stop on
 the first rejected operation.
 
 Default encoding counts the exact size with the format's profile and key workspace,
-then writes into the preflighted output. Decoding checks a single root
-without building an index and rejects trailing bytes. With a complete
-input span the recognizer can deliver a definite text string or an integer
-directly to the typed reader. It still checks UTF-8, item counts, depth
-and size limits. Incremental visitors keep their event boundaries.
+then writes into the preflighted output.
+
+For a complete input span, `wire::read_value` requests events from the CBOR
+recognizer as it fills the destination. The recognizer can deliver a definite
+text string or an integer in one event. It checks UTF-8, item counts, depth
+and size limits without building an index. Before reporting success, the
+decoder finishes validating the root and rejects trailing bytes. For example,
+`61 c2` delivers one payload byte but fails the final UTF-8 check at offset 2.
+Incremental visitors keep their event boundaries and can pause between events.
 
 For an ordinary Wire source, `codecs::tokens::reuse(buffer)` appends one
 root directly to a caller's byte vector, using its allocator. Clear the
@@ -382,7 +386,8 @@ projects that shape under both policies with the stack pinned to 64 KiB
 on every WebAssembly target and Emscripten's overflow check enabled.
 Link a deeper destination with a larger stack, for
 example `-Wl,-z,stack-size=` for WASI or `-sSTACK_SIZE=` for Emscripten.
-Typed parsing and the serializer hold the state of a whole type in one
-object and step it once per event or operation; their call depth also
-follows the type, with frames that hold no views. The same test decodes and
+The incremental typed reader and the pull serializer retain traversal state
+between calls. A complete typed read keeps the state of the active fields
+and elements on the call stack. Its call depth follows the destination type,
+even when an ignored field contains deeper data. The same test decodes and
 encodes the destination through Codecs under the pinned stack.

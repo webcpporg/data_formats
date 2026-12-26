@@ -143,6 +143,51 @@ void append_document() {
     BOOST_TEST(target == before);
 }
 
+void complete_input() {
+    // A later malformed value or trailing byte takes precedence over a
+    // mapping refusal, including inside the scope of a skipped value.
+    bson::format fmt;
+    auto const invalid_scope = doc({elem(0x08, "flag", byte1(2))});
+    auto const invalid = doc(
+        {elem(0x10, "other", i32(1)), elem(0x0f, "script", code_with_scope("", invalid_scope))});
+    auto const failed = codecs::decode<shapes::wide>(fmt, invalid);
+    BOOST_TEST(!failed && failed.error() == bson::errc::invalid_boolean);
+    auto const suffix = cat({doc({elem(0x10, "other", i32(1))}), byte1(0)});
+    auto const trailing = codecs::decode<shapes::wide>(fmt, suffix);
+    BOOST_TEST(!trailing && trailing.error() == bson::errc::trailing_data);
+
+    fmt.mapping.unknown = webcpp::wire::unknown_keys::ignore;
+    auto const ignored = codecs::decode<shapes::wide>(fmt, invalid);
+    BOOST_TEST(!ignored && ignored.error() == bson::errc::invalid_boolean);
+    auto const scope = doc({elem(0x0f, "nested", code_with_scope("x", doc({})))});
+    auto const extra = doc({
+        elem(0x0f, "script", code_with_scope("y", scope)),
+        elem(0x0b, "pattern", cat({cstr("a"), cstr("mi")})),
+        elem(0x0c, "pointer", cat({str("n"), bytes(12)})),
+        elem(0x10, "value", i32(42)),
+    });
+    shapes::wide out{.value = 7};
+    fmt.regex_options = bson::regex_option_policy::sorted;
+    auto const unsorted = codecs::decode_into(fmt, extra, out);
+    BOOST_TEST(!unsorted && unsorted.error() == bson::errc::unsorted_regex_options);
+    fmt.regex_options = bson::regex_option_policy::preserve;
+    BOOST_TEST(codecs::decode_into(fmt, extra, out));
+    BOOST_TEST_EQ(out.value, 42U);
+
+    auto const files =
+        doc({elem(0x03, "1", doc({elem(0x02, "name", str("x")), elem(0x10, "length", i32(2))}))});
+    auto const table = doc({elem(0x04, "files", files), elem(0x03, "tags", doc({}))});
+    model::manifest values{
+        .files = {{.name = "a", .size = 7}, {.name = "b", .size = 3}},
+        .tags = {{"x", "y"}},
+    };
+    auto const strict = codecs::decode_into(fmt, table, values);
+    BOOST_TEST(!strict && strict.error() == bson::errc::invalid_array_key);
+    fmt.array_keys = bson::array_key_policy::accept;
+    BOOST_TEST(codecs::decode_into(fmt, table, values));
+    BOOST_TEST((values == model::manifest{.files = {{.name = "x", .size = 2}}, .tags = {}}));
+}
+
 void refusals() {
     bson::format const fmt;
     // uint64 above the int64 maximum is refused with the BSON code.
@@ -186,6 +231,7 @@ void refusals() {
 
 int main() {
     round_trip();
+    complete_input();
     output_spans();
     append_document();
     refusals();

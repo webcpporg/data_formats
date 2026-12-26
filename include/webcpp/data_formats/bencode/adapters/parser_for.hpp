@@ -12,6 +12,8 @@
 #include <webcpp/data_formats/bencode/adapters/record.hpp>
 #include <webcpp/data_formats/bencode/basic_parser.hpp>
 
+#include <boost/config.hpp>
+
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -77,7 +79,7 @@ inline bool reject(code& ec, errc why = errc::conversion_failed) {
 template <class T, bool Reuse = false>
 struct read_state {
     /** Range-check an integer or accumulate bytes until the last fragment. */
-    bool accept(T& out, input_step step, code& ec) {
+    BOOST_FORCEINLINE bool accept(T& out, input_step const& step, code& ec) {
         using enum input_step::operation;
         if constexpr (number<T>) {
             auto const assign = [&](auto value) {
@@ -112,6 +114,23 @@ struct read_state {
     }
 };
 
+/** Check the announced size before matching any fragments of the next record key. */
+template <class Layout>
+bool match_key(std::size_t index, input_step const& step, code& ec) {
+    if (index == Layout::count) {
+        return reject(ec);
+    }
+    auto const name = Layout::names[index];
+    if (step.op == input_step::key_size) {
+        return step.count == name.size() || reject(ec);
+    }
+    if (step.count > name.size() || step.text.size() > step.count ||
+        name.substr(step.count - step.text.size(), step.text.size()) != step.text) {
+        return reject(ec);
+    }
+    return true;
+}
+
 /** Match each field name incrementally, without allocating storage for it. */
 template <record T, bool Reuse>
 struct read_state<T, Reuse> {
@@ -137,7 +156,7 @@ struct read_state<T, Reuse> {
     phase state{};
 
     /** Check the next key fragment or advance its mapped member. */
-    bool accept(T& out, input_step step, code& ec) {
+    bool accept(T& out, input_step const& step, code& ec) {
         using enum input_step::operation;
         if (state == phase::open) {
             if (step.op != object_begin) {
@@ -155,24 +174,8 @@ struct read_state<T, Reuse> {
             });
         } else if (step.op == object_end) {
             return index == layout::count || reject(ec);
-        } else {
-            if (index == layout::count) {
-                return reject(ec);
-            }
-            auto const name = layout::names[index];
-            if (step.op == key_size) {
-                if (step.count != name.size()) {
-                    return reject(ec);
-                }
-            } else {
-                if (step.count > name.size() || step.text.size() > step.count ||
-                    name.substr(step.count - step.text.size(), step.text.size()) != step.text) {
-                    return reject(ec);
-                }
-                if (step.op == key) {
-                    state = phase::value;
-                }
-            }
+        } else if (match_key<layout>(index, step, ec) && step.op == key) {
+            state = phase::value;
         }
         return false;
     }
@@ -200,7 +203,7 @@ struct read_state<T, Reuse> {
     bool open{};
 
     /** Consume one array event and publish only a completed element. */
-    bool accept(T& out, input_step step, code& ec, bool prepared = false) {
+    bool accept(T& out, input_step const& step, code& ec, bool prepared = false) {
         if (!open) {
             if (step.op != input_step::array_begin) {
                 return reject(ec, errc::type_mismatch);
@@ -226,6 +229,97 @@ struct read_state<T, Reuse> {
     }
 };
 
+/** Scalar readers need no persistent state beyond the member they fill. */
+template <record T>
+consteval bool scalar_members() {
+    bool result = true;
+    mp::mp_for_each<fields<T>>([&](auto d) {
+        using member = std::remove_reference_t<decltype(std::declval<T&>().*d.pointer)>;
+        result = result && wire_binding::leaf<member>;
+    });
+    return result;
+}
+
+/** A described row whose values all fit the scalar reader. */
+template <class T>
+concept scalar_record = record<T> && scalar_members<T>();
+
+/** Route list events directly to the next scalar member of a described record.
+
+    The parser already pairs each key with its value and validates nesting.
+    One row position replaces the nested record reader and its active field variant.
+    Wire still owns staging, slot reuse and checked insertion.
+*/
+template <sequence T, bool Reuse>
+    requires scalar_record<std::ranges::range_value_t<T const>>
+struct read_state<T, Reuse> {
+    /** Names and member pointers in canonical order. */
+    using layout = schema<std::ranges::range_value_t<T const>>;
+    /** Destination for the next complete record. */
+    wire::sequence_input<T, wire_binding, Reuse> item;
+    /** Expected field in the current row. */
+    std::size_t index{};
+    /** The only collection levels in this schema. */
+    enum class phase {
+        /** Expect the list opener. */
+        start,
+        /** Expect another record or the end of the list. */
+        list,
+        /** Match keys and fill members until the dictionary closes. */
+        row,
+    };
+    /** Current position within the sequence. */
+    phase state{};
+
+    /** Keep the same staging order as the general sequence reader on type errors. */
+    bool mismatch(T& out, code& ec) {
+        if (state == phase::list) {
+            (void)item.current(out);
+        }
+        return reject(ec, errc::type_mismatch);
+    }
+
+    /** Let each callback select its operation before dispatching a scalar. */
+    BOOST_FORCEINLINE bool accept(T& out, input_step const& step, code& ec, bool prepared = false) {
+        using enum input_step::operation;
+        if (step.op == array_begin) {
+            if (state != phase::start) {
+                return mismatch(out, ec);
+            }
+            state = phase::list;
+            if (!prepared || Reuse) {
+                item.begin(out);
+            }
+        } else if (step.op == array_end) {
+            item.finish(out);
+            return true;
+        } else if (step.op == object_begin) {
+            if (state != phase::list) {
+                return reject(ec, errc::type_mismatch);
+            }
+            (void)item.current(out);
+            state = phase::row;
+            index = 0;
+        } else if (step.op == object_end) {
+            if (index != layout::count) {
+                return reject(ec);
+            }
+            item.publish(out, ec);
+            state = phase::list;
+        } else if (step.op == key_size || step.op == key_part || step.op == key) {
+            (void)match_key<layout>(index, step, ec);
+        } else if (state != phase::row) {
+            return mismatch(out, ec);
+        } else if (layout::visit(item.current(out), index, [&](auto& member) {
+                       using member_type = std::remove_reference_t<decltype(member)>;
+                       return read_state<member_type, Reuse>{}.accept(member, step, ec);
+                   })) {
+            ++index;
+        }
+        return false;
+    }
+};
+
 /** Check wire ordering independently of the destination's comparator. */
 template <mapping T, bool Reuse>
 struct read_state<T, Reuse> {
@@ -243,7 +337,7 @@ struct read_state<T, Reuse> {
     bool have_previous{};
 
     /** Collect a key fragment, then check the order of a complete key and stage its value. */
-    bool collect_key(T const& out, input_step step, code& ec) {
+    bool collect_key(T const& out, input_step const& step, code& ec) {
         if (!step.text.empty()) {
             current.append(step.text);
         }
@@ -259,7 +353,7 @@ struct read_state<T, Reuse> {
     }
 
     /** Match a dictionary marker, collect key bytes or advance the mapped value. */
-    bool accept(T& out, input_step step, code& ec, bool prepared = false) {
+    bool accept(T& out, input_step const& step, code& ec, bool prepared = false) {
         using enum input_step::operation;
         if (!open) {
             if (step.op != object_begin) {
@@ -299,7 +393,7 @@ class into_handler {
         root_;
     bool done_{};
 
-    bool receive(input_step step, code& ec) {
+    BOOST_FORCEINLINE bool receive(input_step const& step, code& ec) {
         // on_document_begin engaged it before the parser delivers any other event.
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
         auto& root = *root_;

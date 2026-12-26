@@ -15,6 +15,8 @@
 
 #include <webcpp/wire/event.hpp>
 
+#include <boost/config.hpp>
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -161,7 +163,7 @@ struct event {
         cursor.
         @return The generic event, borrowing the same payload.
     */
-    [[nodiscard]] wire::event to_wire() const noexcept {
+    [[nodiscard]] BOOST_FORCEINLINE wire::event to_wire() const noexcept {
         wire::event w{};
         w.where = where;
         w.depth = depth;

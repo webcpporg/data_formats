@@ -22,6 +22,7 @@
 * Improved complete MessagePack, UBJSON and BSON writes into measured buffers, including in-place BSON length updates.
 * Improved typed CSV reads by resolving columns once, visiting members directly and converting complete numeric fields without a temporary string.
 * Improved typed CBOR and Bencode reads, reduced short ASCII validation work in BSON, MessagePack and UBJSON, and read complete UBJSON fields directly.
+* Improved typed decoding of complete CBOR, UBJSON, MessagePack and BSON inputs and Bencode lists of records.
 // end::unreleased[]
 
 [#data_formats-changelog-0-1-0]
