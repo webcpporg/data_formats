@@ -173,42 +173,41 @@ Each pair of encoders produced identical bytes. Both decoders reconstructed
 the original values. The comparison uses jsoncons 1.10.0, which has no
 equivalent Bencode conversion.
 
-On this input WebCPP encoded all five formats faster and decoded CSV faster.
-jsoncons decoded all four binary formats faster. For decoding, WebCPP
-used 54 to 160 fewer bytes at peak. That small difference mostly reflects
-temporary storage. Both libraries retained the same number of bytes in
-the decoded values.
+For decoding, the two libraries retained the same number of bytes in
+the result. WebCPP used 54 to 160 fewer bytes at peak. The difference
+comes from temporary storage. Times close to one another can change order
+between runs on a shared machine.
 
 .With exceptions
 [cols="2,1,>2,>2,>2,>2",options="header"]
 |===
 |Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
-|MessagePack |Encode |18.99 |63.09 |36,029 |98,400
-|MessagePack |Decode |87.42 |65.51 |49,152 |49,280
-|UBJSON |Encode |23.53 |73.64 |43,253 |98,400
-|UBJSON |Decode |103.83 |69.33 |49,152 |49,280
-|BSON |Encode |70.44 |133.83 |50,369 |163,968
-|BSON |Decode |115.69 |95.07 |49,152 |49,312
-|CSV |Encode |108.13 |207.49 |28,984 |205,296
-|CSV |Decode |65.54 |190.48 |49,210 |49,264
-|CBOR |Encode |16.18 |44.28 |36,027 |86,112
-|CBOR |Decode |86.56 |71.13 |49,152 |49,312
+|MessagePack |Encode |19.67 |61.40 |36,029 |98,400
+|MessagePack |Decode |66.41 |66.83 |49,152 |49,280
+|UBJSON |Encode |24.14 |73.28 |43,253 |98,400
+|UBJSON |Decode |68.88 |70.83 |49,152 |49,280
+|BSON |Encode |70.59 |137.71 |50,369 |163,968
+|BSON |Decode |91.49 |95.89 |49,152 |49,312
+|CSV |Encode |105.84 |208.81 |28,984 |205,296
+|CSV |Decode |65.47 |189.96 |49,210 |49,264
+|CBOR |Encode |16.17 |45.28 |36,027 |86,112
+|CBOR |Decode |70.36 |70.63 |49,152 |49,312
 |===
 
 .Without exceptions
 [cols="2,1,>2,>2,>2,>2",options="header"]
 |===
 |Format |Task |WebCPP (µs) |jsoncons (µs) |WebCPP peak (B) |jsoncons peak (B)
-|MessagePack |Encode |19.61 |60.79 |36,029 |98,400
-|MessagePack |Decode |87.67 |66.22 |49,152 |49,280
-|UBJSON |Encode |23.85 |73.68 |43,253 |98,400
-|UBJSON |Decode |105.05 |69.93 |49,152 |49,280
-|BSON |Encode |71.19 |132.03 |50,369 |163,968
-|BSON |Decode |113.79 |96.63 |49,152 |49,312
-|CSV |Encode |106.80 |179.93 |28,984 |205,296
-|CSV |Decode |66.85 |187.31 |49,210 |49,264
-|CBOR |Encode |16.19 |42.96 |36,027 |86,112
-|CBOR |Decode |85.76 |69.99 |49,152 |49,312
+|MessagePack |Encode |19.69 |61.44 |36,029 |98,400
+|MessagePack |Decode |65.67 |64.58 |49,152 |49,280
+|UBJSON |Encode |24.06 |73.94 |43,253 |98,400
+|UBJSON |Decode |68.80 |70.90 |49,152 |49,280
+|BSON |Encode |70.87 |135.88 |50,369 |163,968
+|BSON |Decode |83.97 |95.31 |49,152 |49,312
+|CSV |Encode |108.09 |179.76 |28,984 |205,296
+|CSV |Decode |67.25 |190.15 |49,210 |49,264
+|CBOR |Encode |16.03 |43.22 |36,027 |86,112
+|CBOR |Decode |66.44 |70.22 |49,152 |49,312
 |===
 
 Each WebCPP encoder made one allocation for its fresh result. For the
@@ -219,7 +218,7 @@ token such as `codecs::tokens::append_to`. Reusing capacity changes the
 work being measured, so these tables cover fresh results only.
 
 These are medians of six rounds on a shared Apple silicon Mac on
-2026-12-25. Both libraries used Apple Clang 21, {cpp}23 and `-O3` in the
+2026-12-26. Both libraries used Apple Clang 21, {cpp}23 and `-O3` in the
 same executable for each exception setting. Each round used the median
 of 31 batches, normalized to one operation. Two separate runs counted
 peak live bytes requested through global `operator new`. The counts
@@ -229,9 +228,9 @@ Other inputs, machines and workloads can give different results.
 A separate Bencode test decoded a 41,814-byte list of 1,024 records with
 binary payloads. WebCPP read the records directly. The libtorrent 2.1.3
 test indexed the input and copied the fields into the same owning {cpp} type.
-Over eight rounds, WebCPP took 84.81 µs and libtorrent took 40.33 µs
+Over eight rounds, WebCPP took 55.48 µs and libtorrent took 40.94 µs
 with exceptions enabled. With exceptions disabled in the application,
-the times were 86.66 µs and 40.24 µs. The libtorrent object files kept
+the times were 55.75 µs and 40.57 µs. The libtorrent object files kept
 exceptions enabled in both runs. WebCPP used fewer bytes at peak
 (77,280 versus 98,304) but retained more capacity in the result
 (47,488 versus 32,768 bytes).
