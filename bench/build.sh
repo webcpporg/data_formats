@@ -27,6 +27,7 @@ export WIRE
 flags=(-std=c++23 -O3 -DNDEBUG -I"$here/../include" -I"$wire_include"
        -I"$WEBCPP/libs/config/include" -I"$WEBCPP/libs/codecs/include"
        -I"$WEBCPP/libs/secure/include" -isystem "$BOOST")
+# Bash 3.2 with nounset requires guarded expansion of empty arrays.
 objects=()
 peer=none
 if [[ "$name" == bencode ]]; then
@@ -41,7 +42,7 @@ if [[ "$name" == bencode ]]; then
             objects+=("$out/$src.o")
         done
     fi
-    if [[ $(uname -s) == Darwin ]]; then flags+=(-Wl,-dead_strip); else flags+=(-Wl,--gc-sections); fi
+    if [[ $(uname -s) == Darwin ]]; then flags+=("-Wl,-dead_strip"); else flags+=("-Wl,--gc-sections"); fi
 elif [[ "$name" == csv ]]; then
     for src in "$BOOST"/libs/charconv/src/*.cpp; do
         obj="$out/$(basename "$src" .cpp).o"
@@ -62,13 +63,13 @@ compiler=$("${cxx[@]}" --version)
     printf ' %q' "${flags[@]}"
     printf '\n'
 } > "$out/environment.txt"
-"${cxx[@]}" "${flags[@]}" "$here/$name/native.cpp" "${objects[@]}" -o "$out/${name}_bench"
+"${cxx[@]}" "${flags[@]}" "$here/$name/native.cpp" ${objects[@]+"${objects[@]}"} -o "$out/${name}_bench"
 "${cxx[@]}" "${flags[@]}" -DCOUNT_HEAP "$here/$name/native.cpp" "$here/bencode/heap.cpp" \
-    "${objects[@]}" -o "$out/${name}_heap"
-options=()
+    ${objects[@]+"${objects[@]}"} -o "$out/${name}_heap"
+options=("--compiler=$compiler" "--flags=${flags[*]}")
 if [[ "$mode" == run ]]; then options+=(--measure); fi
 python3 -B "$here/collect.py" "$out/results" --bin "$out" --formats "$name" --webcpp "$WEBCPP" \
-    --compiler="$compiler" --flags="${flags[*]}" "${options[@]}"
+    "${options[@]}"
 cp "$out/environment.txt" "$out/results/$name/"
 if [[ "$name" == bencode && "$mode" == run ]]; then
     python3 -B "$here/bencode/tables.py" "$out/results/bencode"
